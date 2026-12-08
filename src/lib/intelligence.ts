@@ -631,6 +631,9 @@ export function resolveExampleSentence(
 const SUBSTANTIVE_KINDS = new Set<EventKind>(["attempt", "delayed_recall", "transfer"]);
 
 function isSubstantiveEvent(e: LearningEvent): boolean {
+  if (e.conditions.transcriptOnly === true) {
+    return false;
+  }
   if (e.skill === "pronunciation" && e.conditions.transcriptOnly !== false) {
     return false;
   }
@@ -903,6 +906,8 @@ export function estimateSkill(
   let delayedOrTransferCount = 0;
   let hintCount = 0;
   let aiCount = 0;
+  let minEffScore = 100;
+  let maxEffScore = 0;
 
   const modeStats = new Map<string, { total: number; passed: number }>();
 
@@ -910,6 +915,8 @@ export function estimateSkill(
     const m = effectiveEventMetrics(ev, now);
     weightedSum += m.effectiveScore * m.weight;
     totalWeight += m.weight;
+    if (m.effectiveScore < minEffScore) minEffScore = m.effectiveScore;
+    if (m.effectiveScore > maxEffScore) maxEffScore = m.effectiveScore;
     if (m.independent) independentCount++;
     if (ev.eventKind === "delayed_recall" || ev.eventKind === "transfer" || ev.conditions.novelContext) {
       delayedOrTransferCount++;
@@ -927,7 +934,7 @@ export function estimateSkill(
 
   const scoreEstimate = Math.round(weightedSum / Math.max(0.001, totalWeight));
   const independentRate = independentCount / substantive.length;
-  const band = mapScoreToBand(scoreEstimate, substantive.length, delayedOrTransferCount, independentRate);
+  let band = mapScoreToBand(scoreEstimate, substantive.length, delayedOrTransferCount, independentRate);
 
   // Confidence level based on substantive count, variety, recency, and independence
   const daysSinceLast = lastAssessedAt ? (now - lastAssessedAt) / DAY_MS : 999;
@@ -981,6 +988,21 @@ export function estimateSkill(
     whyChanged = { key: "steady_evidence", delta: 0, sampleCount: substantive.length };
   }
 
+  // Conservative caps for stale (>180 days) or contradictory evidence
+  const isStale = daysSinceLast > 180;
+  const recentFailedAll =
+    substantive.length >= 4 &&
+    substantive.slice(-2).every((e) => e.passed === false || (e.score ?? 100) < 55);
+  const isContradictory =
+    substantive.length >= 4 && (maxEffScore - minEffScore >= 40 || (trend === "declining" && recentFailedAll));
+
+  if (isStale || isContradictory) {
+    confidence = "low";
+    if (band === "proficient") {
+      band = "functional";
+    }
+  }
+
   // Strengths & priority gaps from real performance breakdown
   const strengths: string[] = [];
   const gaps: string[] = [];
@@ -1000,6 +1022,12 @@ export function estimateSkill(
   }
   if (hintCount + aiCount > substantive.length * 0.45) {
     gaps.push("ხშირი მინიშნება ან AI დახმარება — სცადე დამოუკიდებლად");
+  }
+  if (isStale) {
+    gaps.push("მტკიცებულება მოძველებულია (180+ დღე) — საჭიროა განახლებული შემოწმება");
+  }
+  if (isContradictory) {
+    gaps.push("შედეგებში არასტაბილური გაფანტვა ფიქსირდება — საჭიროა დამატებითი გადამოწმება");
   }
 
   return {

@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowLeftRight, BookMarked, BookOpen, Brain, Dumbbell, GraduationCap, Home, Library, MapPin, MonitorSmartphone, MoreHorizontal, ScanText, ScrollText, Settings2, Sparkles, Users } from "lucide-react";
+import { ArrowLeftRight, BookMarked, BookOpen, Brain, Dumbbell, FileCheck2, GraduationCap, Home, Library, MapPin, MonitorSmartphone, MoreHorizontal, ScanText, ScrollText, Settings2, Sparkles, Users } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useT } from "@/lib/i18n";
 import { LangSwitch } from "./LangSwitch";
@@ -18,6 +18,7 @@ const primaryLinks = [
 ] as const;
 
 const secondaryLinks = [
+  { to: "/passport", label: "ენის პასპორტი", icon: FileCheck2 },
   { to: "/missions", label: "მისიები", icon: MapPin },
   { to: "/circles", label: "კლუბები", icon: BookMarked },
   { to: "/exchange", label: "გაცვლა", icon: ArrowLeftRight },
@@ -31,6 +32,7 @@ const allLinks = [...primaryLinks, ...secondaryLinks];
 // Compact mobile top bar shows quick Life-to-Lesson shortcut; secondary routes live in the overflow menu on phones.
 const MOBILE_DIRECT = new Set<string>(["/lesson"]);
 const MOBILE_MENU_LINKS = [
+  { to: "/passport", label: "ენის პასპორტი", icon: FileCheck2 },
   { to: "/missions", label: "მისიები", icon: MapPin },
   { to: "/intelligence", label: "ინტელექტი", icon: Brain },
   { to: "/library", label: "ბიბლიოთეკა", icon: ScrollText },
@@ -41,7 +43,7 @@ const MOBILE_MENU_LINKS = [
   { to: "/screen", label: "ეკრანი", icon: MonitorSmartphone },
   { to: "/settings", label: "პარამეტრები", icon: Settings2 },
 ] as const;
-const TABLET_LINKS = new Set<string>(["/lesson", "/intelligence", "/scan", "/teacher", "/family", "/settings"]);
+const TABLET_LINKS = new Set<string>(["/lesson", "/intelligence", "/passport", "/scan", "/teacher", "/family", "/settings"]);
 
 export function SiteHeader() {
   const t = useT();
@@ -50,7 +52,7 @@ export function SiteHeader() {
       {/* Desktop luxury sidebar navigation (lg and up) */}
       <aside
         aria-label={t("მთავარი ნავიგაცია")}
-        className="fixed inset-y-0 start-0 z-40 hidden w-60 flex-col border-e border-border bg-sidebar/95 backdrop-blur-xl lg:flex"
+        className="fixed inset-y-0 start-0 z-40 hidden w-60 flex-col border-e border-border bg-sidebar/95 backdrop-blur-xl lg:flex print:hidden"
       >
         <div className="flex h-16 items-center gap-3 border-b border-border px-5">
           <Link to="/" className="flex min-w-0 items-center gap-2.5">
@@ -100,7 +102,7 @@ export function SiteHeader() {
       </aside>
 
       {/* Mobile & Tablet compact sticky top header (hidden on lg desktop) */}
-      <header className="sticky top-0 z-40 border-b border-border bg-sidebar/90 backdrop-blur-xl lg:hidden">
+      <header className="sticky top-0 z-40 border-b border-border bg-sidebar/90 backdrop-blur-xl lg:hidden print:hidden">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:h-12 sm:gap-3 sm:px-4">
           <Link to="/" className="flex min-h-10 shrink-0 items-center gap-2">
             <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-gold font-display text-base font-extrabold text-primary-foreground shadow-glow">

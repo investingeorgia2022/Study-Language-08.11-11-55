@@ -16,7 +16,7 @@ export function BottomNav() {
   return (
     <nav
       aria-label={t("მთავარი ნავიგაცია")}
-      className="fixed inset-x-0 bottom-0 z-40 px-2.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 px-2.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] md:hidden print:hidden"
     >
       <ul className="mx-auto grid max-w-md grid-cols-5 gap-0.5 rounded-2xl border border-border bg-sidebar/95 p-1 shadow-[0_14px_34px_-8px_rgb(0_0_0/0.75)] backdrop-blur-xl">
         {items.map(({ to, label, icon: Icon }) => (

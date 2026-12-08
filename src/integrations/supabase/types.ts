@@ -1310,6 +1310,257 @@ export type Database = {
         }
         Relationships: []
       }
+      language_passports: {
+        Row: {
+          id: string
+          owner_id: string
+          profile_id: string
+          display_name: string
+          avatar_url: string | null
+          headline: string
+          target_languages: string[]
+          selected_sample_ids: string[]
+          next_goals: string[]
+          visibility_defaults: Json
+          methodology_version: string
+          cefr_mapping_note: string
+          created_at: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          owner_id: string
+          profile_id?: string
+          display_name?: string
+          avatar_url?: string | null
+          headline?: string
+          target_languages?: string[]
+          selected_sample_ids?: string[]
+          next_goals?: string[]
+          visibility_defaults?: Json
+          methodology_version?: string
+          cefr_mapping_note?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          owner_id?: string
+          profile_id?: string
+          display_name?: string
+          avatar_url?: string | null
+          headline?: string
+          target_languages?: string[]
+          selected_sample_ids?: string[]
+          next_goals?: string[]
+          visibility_defaults?: Json
+          methodology_version?: string
+          cefr_mapping_note?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      passport_evidence_snapshots: {
+        Row: {
+          id: string
+          owner_id: string
+          profile_id: string
+          source_key: string
+          target_lang: string
+          skill: string
+          category: string
+          claim_origin: string
+          assistance_level: string
+          task_context: string
+          assessment_method: string
+          result_summary: string
+          score: number | null
+          passed: boolean | null
+          confidence: string
+          limitations: string
+          rubric_version: string
+          model_version: string | null
+          source_route: string | null
+          sample_excerpt: string | null
+          occurred_at: string
+          snapshot_version: number
+          created_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          owner_id: string
+          profile_id?: string
+          source_key: string
+          target_lang: string
+          skill: string
+          category: string
+          claim_origin: string
+          assistance_level: string
+          task_context: string
+          assessment_method: string
+          result_summary: string
+          score?: number | null
+          passed?: boolean | null
+          confidence: string
+          limitations: string
+          rubric_version?: string
+          model_version?: string | null
+          source_route?: string | null
+          sample_excerpt?: string | null
+          occurred_at: string
+          snapshot_version?: number
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          owner_id?: string
+          profile_id?: string
+          source_key?: string
+          target_lang?: string
+          skill?: string
+          category?: string
+          claim_origin?: string
+          assistance_level?: string
+          task_context?: string
+          assessment_method?: string
+          result_summary?: string
+          score?: number | null
+          passed?: boolean | null
+          confidence?: string
+          limitations?: string
+          rubric_version?: string
+          model_version?: string | null
+          source_route?: string | null
+          sample_excerpt?: string | null
+          occurred_at?: string
+          snapshot_version?: number
+          created_at?: string
+        }
+        Relationships: []
+      }
+      passport_appeals: {
+        Row: {
+          id: string
+          owner_id: string
+          profile_id: string
+          evidence_source_key: string
+          reason: string
+          explanation: string
+          status: string
+          exclude_from_summary: boolean
+          created_at: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          owner_id: string
+          profile_id?: string
+          evidence_source_key: string
+          reason: string
+          explanation: string
+          status?: string
+          exclude_from_summary?: boolean
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          owner_id?: string
+          profile_id?: string
+          evidence_source_key?: string
+          reason?: string
+          explanation?: string
+          status?: string
+          exclude_from_summary?: boolean
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      passport_share_links: {
+        Row: {
+          id: string
+          owner_id: string
+          profile_id: string
+          token_hash: string
+          token_prefix: string
+          label: string
+          scope: Json
+          passcode_hash: string | null
+          snapshot_payload: Json
+          expires_at: string
+          revoked_at: string | null
+          last_accessed_at: string | null
+          access_count: number
+          created_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          owner_id: string
+          profile_id?: string
+          token_hash: string
+          token_prefix: string
+          label?: string
+          scope: Json
+          passcode_hash?: string | null
+          snapshot_payload: Json
+          expires_at: string
+          revoked_at?: string | null
+          last_accessed_at?: string | null
+          access_count?: number
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          owner_id?: string
+          profile_id?: string
+          token_hash?: string
+          token_prefix?: string
+          label?: string
+          scope?: Json
+          passcode_hash?: string | null
+          snapshot_payload?: Json
+          expires_at?: string
+          revoked_at?: string | null
+          last_accessed_at?: string | null
+          access_count?: number
+          created_at?: string
+        }
+        Relationships: []
+      }
+      passport_share_access_logs: {
+        Row: {
+          id: string
+          share_link_id: string
+          owner_id: string
+          outcome: string
+          viewer_hint: string
+          accessed_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          share_link_id: string
+          owner_id: string
+          outcome: string
+          viewer_hint?: string
+          accessed_at?: string
+        }
+        Update: {
+          id?: string
+          share_link_id?: string
+          owner_id?: string
+          outcome?: string
+          viewer_hint?: string
+          accessed_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -1383,6 +1634,20 @@ export type Database = {
       my_reading_circles: {
         Args: Record<PropertyKey, never>
         Returns: string[]
+      }
+      record_passport_share_access: {
+        Args: {
+          _accessed_at?: string
+          _increment_count: boolean
+          _outcome: string
+          _owner_id: string
+          _share_link_id: string
+          _viewer_hint: string
+        }
+        Returns: {
+          access_count: number
+          last_accessed_at: string
+        }[]
       }
     }
     Enums: {

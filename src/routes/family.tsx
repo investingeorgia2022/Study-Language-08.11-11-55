@@ -1,8 +1,8 @@
 import { Dropdown } from "@/components/lv/Dropdown";
 import { useT, translate } from "@/lib/i18n";
-import { ClientOnly, createFileRoute } from "@tanstack/react-router";
+import { ClientOnly, createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { Award, Bell, Flame, HeartHandshake, Lock, Plus, ShieldCheck, Trash2, Trophy, UserRound, Users, Zap, type LucideIcon } from "lucide-react";
+import { Award, Bell, FileCheck2, Flame, HeartHandshake, Lock, Plus, ShieldCheck, Trash2, Trophy, UserRound, Users, Zap, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,7 +57,7 @@ function FamilyPage() {
         {t(". ყველა მონაცემი ამ მოწყობილობაზე ინახება; მდებარეობას არ ვაკონტროლებთ.")}
       </p>
 
-      <div className="mt-6 flex flex-wrap gap-2">
+      <div className="mt-6 flex flex-wrap items-center gap-2">
         {fam.profiles.map((p) => (
           <button
             key={p.id}
@@ -72,6 +72,12 @@ function FamilyPage() {
             {p.kind === "parent" ? <Users className="h-4 w-4" /> : <UserRound className="h-4 w-4" />} {t(p.name)}
           </button>
         ))}
+        <Button asChild size="sm" variant="outline" className="ms-auto rounded-full">
+          <Link to="/passport">
+            <FileCheck2 className="h-4 w-4 text-primary" />
+            <span>{t("ენის პასპორტი")}</span>
+          </Link>
+        </Button>
       </div>
 
       <ClientOnly>

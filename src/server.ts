@@ -44,6 +44,31 @@ function isH3SwallowedErrorBody(body: string): boolean {
   }
 }
 
+function applySensitiveRoutePrivacyHeaders(request: Request, response: Response): Response {
+  try {
+    const pathname = new URL(request.url).pathname;
+    const isPassportRoute =
+      pathname === "/passport" ||
+      pathname.startsWith("/passport/") ||
+      pathname === "/api/passport-share";
+    if (!isPassportRoute) return response;
+
+    const headers = new Headers(response.headers);
+    headers.set("Referrer-Policy", "no-referrer");
+    headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+    if (!headers.get("Cache-Control")?.includes("no-store")) {
+      headers.set("Cache-Control", "no-store, private");
+    }
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  } catch {
+    return response;
+  }
+}
+
 // Hosting compresses every response at the edge. Never compress a body (gzip, brotli,
 // CompressionStream) or set content-encoding here or in a server route: the body gets encoded
 // twice and renders garbled.
@@ -52,7 +77,8 @@ export default {
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
-      return await normalizeCatastrophicSsrResponse(response);
+      const normalized = await normalizeCatastrophicSsrResponse(response);
+      return applySensitiveRoutePrivacyHeaders(request, normalized);
     } catch (error) {
       console.error(error);
       return new Response(renderErrorPage(), {

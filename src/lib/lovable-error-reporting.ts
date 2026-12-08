@@ -24,13 +24,25 @@ declare global {
   }
 }
 
+export function redactSensitiveTokens(text: string): string {
+  return text
+    .replace(/\/passport\/lvp_[A-Za-z0-9_-]+/g, "/passport/[REDACTED]")
+    .replace(/\blvp_[A-Za-z0-9_-]{8,}\b/g, "lvp_[REDACTED]");
+}
+
 export function reportLovableError(error: unknown, context: Record<string, unknown> = {}) {
   if (typeof window === "undefined") return;
+  const safeRoute = redactSensitiveTokens(window.location.pathname);
+  const rawMessage = describeThrown(error);
+  const safeMessage = redactSensitiveTokens(rawMessage);
+  const safeError =
+    error instanceof Error && rawMessage !== safeMessage ? new Error(safeMessage) : error;
+
   window.__lovableEvents?.captureException?.(
-    error,
+    safeError,
     {
       source: "react_error_boundary",
-      route: window.location.pathname,
+      route: safeRoute,
       ...context,
     },
     {
@@ -42,11 +54,12 @@ export function reportLovableError(error: unknown, context: Record<string, unkno
   // Prod React does not rethrow boundary-caught errors to window.onerror, so the
   // editor's telemetry never sees them. Forward to lovable.js's reporting hook,
   // which is present only inside the editor preview.
-  const stack = error instanceof Error ? error.stack : undefined;
+  const rawStack = error instanceof Error ? error.stack : undefined;
+  const safeStack = rawStack !== undefined ? redactSensitiveTokens(rawStack) : undefined;
   window.__lovableReportRuntimeError?.({
-    message: describeThrown(error),
-    ...(stack !== undefined && { stack }),
-    filename: window.location.pathname,
+    message: safeMessage,
+    ...(safeStack !== undefined && { stack: safeStack }),
+    filename: safeRoute,
   });
 }
 
@@ -56,7 +69,7 @@ const MAX_SERIALIZED_LENGTH = 2000;
 // `{ message, code, details }`), which String() reduces to "[object ...]".
 function describeThrown(error: unknown): string {
   if (error instanceof Response) {
-    return `Response ${error.status}${error.url ? ` at ${error.url}` : ""}`;
+    return `Response ${error.status}${error.url ? ` at ${redactSensitiveTokens(error.url)}` : ""}`;
   }
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;

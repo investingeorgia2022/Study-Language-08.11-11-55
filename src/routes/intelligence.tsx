@@ -14,6 +14,7 @@ import {
   Compass,
   Download,
   EyeOff,
+  FileCheck2,
   Filter,
   Footprints,
   GraduationCap,
@@ -573,6 +574,12 @@ export function IntelligenceWorkspace() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button asChild size="sm" variant="outline" className="min-h-10 rounded-xl">
+            <Link to="/passport">
+              <FileCheck2 className="h-4 w-4 text-primary" />
+              <span>{t("ენის პასპორტი")}</span>
+            </Link>
+          </Button>
           {auth.user && (
             <Button
               size="sm"

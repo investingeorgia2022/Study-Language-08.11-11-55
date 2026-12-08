@@ -15,6 +15,12 @@ function record(error: unknown) {
 const CAUSE_DEPTH_LIMIT = 5;
 const DESCRIPTION_LENGTH_LIMIT = 8_000;
 
+function redactTokens(text: string): string {
+  return text
+    .replace(/\/passport\/lvp_[A-Za-z0-9_-]+/g, "/passport/[REDACTED]")
+    .replace(/\blvp_[A-Za-z0-9_-]{8,}\b/g, "lvp_[REDACTED]");
+}
+
 export function describeError(error: unknown): string {
   const parts: string[] = [];
   let current: unknown = error;
@@ -28,7 +34,7 @@ export function describeError(error: unknown): string {
     parts.push(`${label}${current.stack ?? `${current.name}: ${current.message}`}${status}`);
     current = current.cause;
   }
-  return parts.join("\n").slice(0, DESCRIPTION_LENGTH_LIMIT);
+  return redactTokens(parts.join("\n").slice(0, DESCRIPTION_LENGTH_LIMIT));
 }
 
 function describeStatus(error: Error): string {

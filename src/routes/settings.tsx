@@ -11,6 +11,8 @@ import { useAuth } from "@/lib/auth";
 import { clearAllIntelligence, getIntelligencePrefs, getLearningEvents } from "@/lib/intelligence";
 import { deleteCloudIntelligence } from "@/lib/intelligence.functions";
 import { useActiveProfile } from "@/lib/profiles";
+import { clearAllPassportData, getPassportAppeals, getPassportSettings, getPassportSnapshots } from "@/lib/passport";
+import { deleteCloudPassportData } from "@/lib/passport.functions";
 import { setSettings, useSettings, type Settings } from "@/lib/settings";
 import { clearUnavailable } from "@/lib/translation-service";
 import { clearAllTutorData, getTutorMemories, getTutorPrefs, getTutorSessions } from "@/lib/tutor";
@@ -45,6 +47,7 @@ function SettingsPage() {
   const profile = useActiveProfile();
   const runDeleteCloud = useServerFn(deleteCloudIntelligence);
   const runDeleteCloudTutor = useServerFn(deleteCloudTutorData);
+  const runDeleteCloudPassport = useServerFn(deleteCloudPassportData);
   const { guard, dialog } = usePinGuard();
   const exportData = () => {
     const payload = {
@@ -60,6 +63,11 @@ function SettingsPage() {
         memories: getTutorMemories(profile.id),
         sessions: getTutorSessions(profile.id),
       },
+      passport: {
+        settings: getPassportSettings(profile.id, profile.name),
+        appeals: getPassportAppeals(profile.id),
+        snapshots: getPassportSnapshots(profile.id),
+      },
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
@@ -68,8 +76,15 @@ function SettingsPage() {
     a.click();
     URL.revokeObjectURL(a.href);
   };
-  const deleteAll = () => {
+  const deleteAll = async () => {
     if (!confirm(t("წაიშალოს ყველა მონაცემი ამ ბრაუზერიდან?"))) return;
+    if (auth.user) {
+      await Promise.allSettled([
+        runDeleteCloud({ data: {} }),
+        runDeleteCloudTutor({ data: {} }),
+        runDeleteCloudPassport({ data: {} }),
+      ]);
+    }
     [
       "lv.vocab",
       "lv.history",
@@ -79,13 +94,11 @@ function SettingsPage() {
       "lv.tutor.memories.v1",
       "lv.tutor.sessions.v1",
       "lv.tutor.prefs.v1",
+      "lv.passport.v1",
     ].forEach((k) => localStorage.removeItem(k));
     clearAllIntelligence();
     clearAllTutorData();
-    if (auth.user) {
-      void runDeleteCloud({ data: {} }).catch(() => {});
-      void runDeleteCloudTutor({ data: {} }).catch(() => {});
-    }
+    clearAllPassportData();
     toast.success(t("მონაცემები წაიშალა"));
     window.location.reload();
   };
@@ -136,7 +149,7 @@ function SettingsPage() {
           <Button variant="outline" className="rounded-xl" onClick={exportData}>
             <Download /> {t("მონაცემების ექსპორტი")}
           </Button>
-          <Button variant="destructive" className="rounded-xl" onClick={() => guard(deleteAll)}>
+          <Button variant="destructive" className="rounded-xl" onClick={() => guard(() => void deleteAll())}>
             <Trash2 /> {t("ყველაფრის წაშლა")}
           </Button>
         </div>

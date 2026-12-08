@@ -14,4 +14,14 @@ describe("App routing", () => {
 
     expect(matches.at(-1)?.routeId).not.toBe(rootRouteId);
   });
+
+  it("matches Verified Language Passport owner and shared token routes", () => {
+    const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+
+    const ownerMatches = router.matchRoutes("/passport");
+    expect(ownerMatches.at(-1)?.routeId).toBe("/passport/");
+
+    const tokenMatches = router.matchRoutes("/passport/lvp_testtoken123");
+    expect(tokenMatches.at(-1)?.routeId).toBe("/passport/$token");
+  });
 });
