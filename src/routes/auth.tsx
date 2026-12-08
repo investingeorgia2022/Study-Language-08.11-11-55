@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
-import { lovable } from "@/integrations/lovable";
 import { safePath, useAuth } from "@/lib/auth";
 import { useT } from "@/lib/i18n";
 
@@ -18,6 +17,7 @@ export const Route = createFileRoute("/auth")({
 });
 
 export function GoogleButton({ label }: { label: string }) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   return (
     <button
@@ -25,7 +25,23 @@ export function GoogleButton({ label }: { label: string }) {
       disabled={busy}
       onClick={async () => {
         setBusy(true);
-        const r = await lovable.auth.signInWithOAuth("google", { redirect_uri: window.location.origin + "/auth" });
+        const auth = supabase.auth as typeof supabase.auth & {
+          signInWithOAuth?: (params: {
+            provider: "google";
+            options?: { redirectTo?: string };
+          }) => Promise<{ error: { message: string } | null }>;
+        };
+        if (typeof auth.signInWithOAuth !== "function") {
+          toast.error(
+            t("ვერ მოხერხდა: {m}", { m: "Supabase Auth is not configured in this environment." }),
+          );
+          setBusy(false);
+          return;
+        }
+        const r = await auth.signInWithOAuth({
+          provider: "google",
+          options: { redirectTo: window.location.origin + "/auth" },
+        });
         if (r.error) { toast.error(r.error.message); setBusy(false); }
       }}
       className="flex h-11 w-full items-center justify-center gap-[10px] rounded-full border border-[#747775] bg-white px-3 text-[14px] font-medium leading-5 text-[#1F1F1F] disabled:opacity-60 dark:border-[#8E918F] dark:bg-[#131314] dark:text-[#E3E3E3]"
@@ -63,7 +79,7 @@ function AuthPage() {
     if (mode === "up" && !r.data.session) setSent(true);
   };
 
-  // Also the first-login path for accounts moved from the old app: the emailed link proves the address, then /reset-password sets a password.
+  // Password reset / recovery flow redirecting to /reset-password.
   const forgot = async () => {
     if (!email.trim()) { toast.error(t("ჯერ შეიყვანე ელფოსტა.")); return; }
     setBusy(true);

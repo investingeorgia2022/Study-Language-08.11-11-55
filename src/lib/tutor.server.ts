@@ -196,7 +196,13 @@ export async function resolveServerAuthAndBucket(
       }
     }
 
-    // Without configured Supabase env vars (e.g., local test preview), require valid JWT payload sub
+    // Never trust unverified bearer JWTs outside explicit Vitest test runtime.
+    const allowTestJwt =
+      process.env["VITEST"] === "true" && process.env["TUTOR_STRICT_JWT"] !== "true";
+    if (!allowTestJwt) {
+      return { ok: false, error: "unauthorized" };
+    }
+
     try {
       const decoded = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")) as {
         sub?: unknown;

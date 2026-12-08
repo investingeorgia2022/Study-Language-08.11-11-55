@@ -202,6 +202,16 @@ END $$;
 REVOKE EXECUTE ON FUNCTION public.correct_exchange_message(uuid, text, text) FROM public, anon;
 GRANT EXECUTE ON FUNCTION public.correct_exchange_message(uuid, text, text) TO authenticated;
 
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'exchange-audio',
+  'exchange-audio',
+  false,
+  10485760,
+  ARRAY['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav']::text[]
+)
+ON CONFLICT (id) DO UPDATE SET public = false, file_size_limit = 10485760;
+
 CREATE POLICY "Match participants upload voice notes" ON storage.objects FOR INSERT TO authenticated
   WITH CHECK (bucket_id = 'exchange-audio' AND public.exchange_in_match_text((storage.foldername(name))[1], (select auth.uid())));
 CREATE POLICY "Match participants play voice notes" ON storage.objects FOR SELECT TO authenticated
@@ -215,6 +225,7 @@ BEGIN
   IF OLD.is_minor AND NOT NEW.is_minor THEN NEW.is_minor := true; END IF;
   RETURN NEW;
 END $$;
+REVOKE EXECUTE ON FUNCTION public.exchange_minor_lock() FROM public, anon, authenticated;
 CREATE TRIGGER exchange_minor_lock BEFORE UPDATE ON public.exchange_profiles FOR EACH ROW EXECUTE FUNCTION public.exchange_minor_lock();
 
 CREATE OR REPLACE FUNCTION public.exchange_quick_match() RETURNS uuid

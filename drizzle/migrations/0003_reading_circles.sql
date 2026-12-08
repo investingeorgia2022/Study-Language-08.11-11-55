@@ -1,4 +1,5 @@
-CREATE TABLE public.reading_circles (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner_id uuid NOT NULL, title text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 120), text text NOT NULL CHECK (char_length(text) BETWEEN 1 AND 100000), invite_code text NOT NULL UNIQUE DEFAULT encode(gen_random_bytes(12), 'hex'), created_at timestamptz NOT NULL DEFAULT now());
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+CREATE TABLE public.reading_circles (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner_id uuid NOT NULL, title text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 120), text text NOT NULL CHECK (char_length(text) BETWEEN 1 AND 100000), invite_code text NOT NULL UNIQUE DEFAULT encode(extensions.gen_random_bytes(12), 'hex'), created_at timestamptz NOT NULL DEFAULT now());
 GRANT SELECT,INSERT,UPDATE,DELETE ON public.reading_circles TO authenticated;
 GRANT ALL ON public.reading_circles TO service_role;
 ALTER TABLE public.reading_circles ENABLE ROW LEVEL SECURITY;
