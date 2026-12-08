@@ -15,7 +15,15 @@ export function startAuth(onChange: (event: string) => void): () => void {
   started = true;
   void supabase.auth.getUser().then(({ data }) => set({ ready: true, user: data.user ?? null }));
   const { data } = supabase.auth.onAuthStateChange((event, session) => {
-    if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
+    if (
+      event !== "SIGNED_IN" &&
+      event !== "SIGNED_OUT" &&
+      event !== "USER_UPDATED" &&
+      event !== "PASSWORD_RECOVERY" &&
+      event !== "TOKEN_REFRESHED"
+    ) {
+      return;
+    }
     set({ ready: true, user: session?.user ?? null });
     onChange(event);
   });

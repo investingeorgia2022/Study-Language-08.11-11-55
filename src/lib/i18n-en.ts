@@ -1859,5 +1859,7 @@ export const EN: Record<string, string> = {
   "გაზიარებული პასპორტის სერვერი ამჟამად მიუწვდომელია.": "The shared passport service is currently unavailable.",
   "ბმული არასწორია ან წაშლილია.": "This link is invalid or has been removed.",
   "შედეგის გასაჩივრება": "Appeal result",
+  "ანგარიშიდან გამოხვედი": "Signed out",
+  "ანგარიშიდან გასვლა": "Sign out",
 };
 

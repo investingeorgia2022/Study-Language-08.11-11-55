@@ -37,8 +37,8 @@ site_url = "http://localhost:3000"
 additional_redirect_urls = [
   "http://localhost:3000/auth",
   "http://localhost:3000/reset-password",
-  "https://127.0.0.1:3000/auth",
-  "https://127.0.0.1:3000/reset-password"
+  "http://127.0.0.1:3000/auth",
+  "http://127.0.0.1:3000/reset-password"
 ]
 jwt_expiry = 3600
 enable_refresh_token_rotation = true

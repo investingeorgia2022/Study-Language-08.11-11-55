@@ -211,7 +211,7 @@ CREATE TABLE public.exchange_shared_highlights (
   UNIQUE (session_id, author_id)
 );
 CREATE INDEX exchange_shared_highlights_match_idx ON public.exchange_shared_highlights(match_id, created_at DESC);
-GRANT SELECT, INSERT, DELETE ON public.exchange_shared_highlights TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.exchange_shared_highlights TO authenticated;
 GRANT ALL ON public.exchange_shared_highlights TO service_role;
 ALTER TABLE public.exchange_shared_highlights ENABLE ROW LEVEL SECURITY;
 
@@ -227,6 +227,23 @@ CREATE POLICY "Participants read shared highlights" ON public.exchange_shared_hi
   );
 
 CREATE POLICY "Author shares own highlight" ON public.exchange_shared_highlights FOR INSERT TO authenticated
+  WITH CHECK (
+    author_id = (select auth.uid())
+    AND public.exchange_in_match(match_id, (select auth.uid()))
+    AND EXISTS (
+      SELECT 1 FROM public.exchange_matches m
+      WHERE m.id = match_id
+        AND m.status <> 'declined'
+        AND NOT public.exchange_blocked(m.user_1_id, m.user_2_id)
+    )
+    AND EXISTS (
+      SELECT 1 FROM public.exchange_sessions s
+      WHERE s.id = session_id AND s.match_id = match_id
+    )
+  );
+
+CREATE POLICY "Author updates shared highlight" ON public.exchange_shared_highlights FOR UPDATE TO authenticated
+  USING (author_id = (select auth.uid()))
   WITH CHECK (
     author_id = (select auth.uid())
     AND public.exchange_in_match(match_id, (select auth.uid()))

@@ -65,6 +65,19 @@ function AuthPage() {
   const [resetSent, setResetSent] = useState(false);
 
   useEffect(() => {
+    const search = new URLSearchParams(window.location.search);
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const err = search.get("error_description") || search.get("error") || hash.get("error_description") || hash.get("error");
+    if (err) {
+      toast.error(t("ვერ მოხერხდა: {m}", { m: err }));
+      const clean = new URL(window.location.href);
+      ["error", "error_code", "error_description"].forEach((k) => clean.searchParams.delete(k));
+      clean.hash = "";
+      window.history.replaceState(window.history.state, "", clean.toString());
+    }
+  }, [t]);
+
+  useEffect(() => {
     if (redirect) sessionStorage.setItem("lv.authNext", redirect);
     if (user) { const next = safePath(sessionStorage.getItem("lv.authNext") ?? redirect); sessionStorage.removeItem("lv.authNext"); void navigate({ to: next, replace: true }); }
   }, [user, redirect, navigate]);

@@ -3,10 +3,11 @@ import { usePinGuard } from "@/components/lv/PinGuard";
 import { AiProviderSettingsCard } from "@/components/lv/AiProviderSettingsCard";
 import { ClientOnly, createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { Download, Trash2 } from "lucide-react";
+import { Download, LogOut, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { clearAllIntelligence, getIntelligencePrefs, getLearningEvents } from "@/lib/intelligence";
 import { deleteCloudIntelligence } from "@/lib/intelligence.functions";
@@ -102,6 +103,14 @@ function SettingsPage() {
     toast.success(t("მონაცემები წაიშალა"));
     window.location.reload();
   };
+  const signOut = async () => {
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      toast.error(t("ვერ მოხერხდა: {m}", { m: error.message }));
+      return;
+    }
+    toast.success(t("ანგარიშიდან გამოხვედი"));
+  };
   return (
     <main className="mx-auto max-w-3xl px-4 py-8 lg:px-8">
       <h1 className="font-display text-4xl font-bold tracking-tight">{t("პარამეტრები")}</h1>
@@ -142,6 +151,20 @@ function SettingsPage() {
         <p className="mt-1 mb-4 text-sm text-muted-foreground">{t("აირჩიე აპის ფერთა პალიტრა. მუქი და ნათელი რეჟიმი ორივე მუშაობს.")}</p>
         <PalettePicker />
       </section>
+
+      {auth.user && (
+        <section className="mt-8 rounded-3xl luxury-card p-5 sm:p-6">
+          <h2 className="font-display text-xl font-semibold text-foreground">{t("ანგარიში")}</h2>
+          {auth.user.email && (
+            <p className="mt-1 text-sm text-muted-foreground">{auth.user.email}</p>
+          )}
+          <div className="mt-4">
+            <Button variant="outline" className="rounded-xl" onClick={() => void signOut()}>
+              <LogOut /> {t("ანგარიშიდან გასვლა")}
+            </Button>
+          </div>
+        </section>
+      )}
 
       <section className="mt-8 rounded-3xl luxury-card p-5 sm:p-6">
         <h2 className="font-display text-xl font-semibold text-foreground">{t("მონაცემების მართვა")}</h2>

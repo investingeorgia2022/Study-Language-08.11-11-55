@@ -543,7 +543,8 @@ function Composer({ matchId, me, native, disabled }: { matchId: string; me: stri
         setRec(false);
         if (!chunks.length) return;
         const path = `${matchId}/${crypto.randomUUID()}.webm`;
-        const up = await supabase.storage.from("exchange-audio").upload(path, new Blob(chunks, { type: mr.mimeType }), { contentType: mr.mimeType });
+        const uploadMime = (mr.mimeType || "audio/webm").split(";")[0]?.trim() || "audio/webm";
+        const up = await supabase.storage.from("exchange-audio").upload(path, new Blob(chunks, { type: uploadMime }), { contentType: uploadMime });
         if (up.error) { toast.error(t("ხმოვანი შეტყობინება ვერ აიტვირთა.")); return; }
         send.mutate({ content: "", audio_url: path });
       };
