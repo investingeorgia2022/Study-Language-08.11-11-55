@@ -7,19 +7,39 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const {
   navigateMock,
   serverFnMock,
+  serverFnCalls,
   fetchNotesMock,
   fetchReportMock,
   fetchHighlightsMock,
   saveConsentMock,
   upsertSessionMock,
+  toastErrorMock,
+  supabaseFromMock,
 } = vi.hoisted(() => ({
   navigateMock: vi.fn(),
   serverFnMock: vi.fn(),
+  serverFnCalls: [] as { fn: unknown; args: unknown[] }[],
   fetchNotesMock: vi.fn(),
   fetchReportMock: vi.fn(),
   fetchHighlightsMock: vi.fn(),
   saveConsentMock: vi.fn(),
   upsertSessionMock: vi.fn(),
+  toastErrorMock: vi.fn(),
+  supabaseFromMock: vi.fn(),
+}));
+
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: {
+    from: supabaseFromMock,
+  },
+}));
+
+vi.mock("sonner", () => ({
+  toast: {
+    error: toastErrorMock,
+    success: vi.fn(),
+    info: vi.fn(),
+  },
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => {
@@ -34,7 +54,10 @@ vi.mock("@tanstack/react-start", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tanstack/react-start")>();
   return {
     ...actual,
-    useServerFn: () => serverFnMock,
+    useServerFn: (fn: unknown) => (...args: unknown[]) => {
+      serverFnCalls.push({ fn, args });
+      return serverFnMock(...args);
+    },
   };
 });
 
@@ -57,6 +80,7 @@ import {
   PostSessionReflectionAndReport,
   SessionPrepCard,
 } from "@/components/lv/exchange/SessionLoopPanels";
+import { StoryMode } from "@/components/lv/exchange/Wingman";
 import type { XMatch, XMessage, XProfile, XSession, XSessionConsent } from "@/lib/exchange";
 import {
   buildSelfReflectionReport,
@@ -68,7 +92,13 @@ import {
   suggestTopicsForPair,
   type PostSessionReportPayload,
 } from "@/lib/exchange-loop";
-import { runConsentedAiExecution, verifySessionAiConsent } from "@/lib/exchange.functions";
+import {
+  exchangeSendMessage,
+  exchangeStoryOpening,
+  executeExchangeSendMessage,
+  runConsentedAiExecution,
+  verifySessionAiConsent,
+} from "@/lib/exchange.functions";
 import { takeScene, takeSceneTargetLang } from "@/lib/handoff";
 import { LangProvider, type UiLang } from "@/lib/i18n";
 import { clearAllIntelligence, getLearningEvents, type LearningEvent } from "@/lib/intelligence";
@@ -354,6 +384,9 @@ describe("Human + AI Learning Loop UI components (EN + RTL Hebrew)", () => {
     clearAllIntelligence();
     navigateMock.mockReset();
     serverFnMock.mockReset();
+    serverFnCalls.length = 0;
+    toastErrorMock.mockReset();
+    supabaseFromMock.mockReset();
     fetchNotesMock.mockReset().mockResolvedValue(null);
     fetchReportMock.mockReset().mockResolvedValue(null);
     fetchHighlightsMock.mockReset().mockResolvedValue([]);
@@ -735,5 +768,158 @@ describe("Migration 0009 & server consent security invariants", () => {
     expect(fnSrc).toContain("match.user_1_id !== userId && match.user_2_id !== userId");
     // Ensure matchId is mandatory on exchangeTranslate
     expect(fnSrc).not.toMatch(/exchangeTranslate[\s\S]*matchId:\s*z\.string\(\)\.uuid\(\)\.optional\(\)/);
+  });
+
+  it("routes StoryMode opening messages through exchangeSendMessage without direct client DB inserts", async () => {
+    serverFnMock.mockReset();
+    serverFnCalls.length = 0;
+    toastErrorMock.mockReset();
+    supabaseFromMock.mockReset();
+
+    const wingmanSrc = readFileSync(resolve("src/components/lv/exchange/Wingman.tsx"), "utf8");
+    expect(wingmanSrc).toContain("exchangeSendMessage");
+    expect(wingmanSrc).not.toContain('.from("exchange_messages")');
+    expect(wingmanSrc).not.toContain("@/integrations/supabase/client");
+
+    // 1. Valid story opening routes through exchangeSendMessage
+    serverFnMock
+      .mockResolvedValueOnce({ a: "ერთხელ ბაზარში", b: "פעם בשוק", error: null })
+      .mockResolvedValueOnce({ ok: true, error: null });
+
+    wrap(
+      <StoryMode
+        matchId="match-1"
+        sessionId="sess-1"
+        me={ME}
+        partner={PARTNER}
+        msgs={[]}
+        active={true}
+        aiConsentAllowed={false}
+      />,
+      "en",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Story together/i }));
+
+    await waitFor(() => {
+      expect(serverFnCalls.some((c) => c.fn === exchangeSendMessage)).toBe(true);
+    });
+    expect(serverFnCalls[0]?.fn).toBe(exchangeStoryOpening);
+    expect(serverFnCalls[1]?.fn).toBe(exchangeSendMessage);
+    expect(serverFnCalls[1]?.args[0]).toEqual({
+      data: {
+        matchId: "match-1",
+        content: "📖 ერთხელ ბაზარში\nפעם בשוק",
+      },
+    });
+    expect(supabaseFromMock).not.toHaveBeenCalled();
+
+    // 2. Moderation / rate-limit failure from exchangeSendMessage blocks completion and surfaces toast
+    serverFnCalls.length = 0;
+    serverFnMock
+      .mockResolvedValueOnce({ a: "Click https://bit.ly/phish", b: "נסו", error: null })
+      .mockResolvedValueOnce({ ok: false, error: "unsafe_link" });
+
+    fireEvent.click(screen.getByRole("button", { name: /Story together/i }));
+    await waitFor(() => {
+      expect(toastErrorMock).toHaveBeenCalledWith("Suspicious or shortened link blocked for safety.");
+    });
+
+    serverFnMock
+      .mockResolvedValueOnce({ a: "Once upon a time", b: "היה היה", error: null })
+      .mockResolvedValueOnce({ ok: false, error: "rate_limit" });
+
+    fireEvent.click(screen.getByRole("button", { name: /Story together/i }));
+    await waitFor(() => {
+      expect(toastErrorMock).toHaveBeenCalledWith("Too many messages sent — please slow down briefly.");
+    });
+    expect(supabaseFromMock).not.toHaveBeenCalled();
+    cleanup();
+  });
+
+  it("enforces server-side moderation, sender identity, RLS match/block failure, and DB rate limits in executeExchangeSendMessage", async () => {
+    const insertedRows: unknown[] = [];
+    let nextDbError: { message: string } | null = null;
+    const mockSb = {
+      from: (table: string) => {
+        expect(table).toBe("exchange_messages");
+        return {
+          insert: async (row: unknown) => {
+            insertedRows.push(row);
+            return { error: nextDbError };
+          },
+        };
+      },
+    } as unknown as SupabaseClient<Database>;
+
+    // StoryMode-style unsafe link or scam never reaches DB insert
+    await expect(
+      executeExchangeSendMessage(mockSb, "user-1", {
+        matchId: "match-1",
+        content: "📖 java%73cript:alert(1)\nשלום",
+      }),
+    ).resolves.toEqual({ ok: false, error: "unsafe_link" });
+    await expect(
+      executeExchangeSendMessage(mockSb, "user-1", {
+        matchId: "match-1",
+        content: "📖 send money to crypto wallet\nשלום",
+      }),
+    ).resolves.toEqual({ ok: false, error: "scam_or_pii" });
+    expect(insertedRows).toHaveLength(0);
+
+    // Valid StoryMode payload inserts with server-verified userId (never client-spoofed sender_id)
+    await expect(
+      executeExchangeSendMessage(mockSb, "auth-user-1", {
+        matchId: "match-1",
+        content: "📖 ერთხელ კაფეში\u0000\nפעם בבית קפה",
+      }),
+    ).resolves.toEqual({ ok: true, error: null });
+    expect(insertedRows).toEqual([
+      {
+        match_id: "match-1",
+        sender_id: "auth-user-1",
+        content: "📖 ერთხელ კაფეში\nפעם בבית קפה",
+      },
+    ]);
+
+    // DB trigger rate limit, unsafe link, and RLS match/block rejections propagate cleanly
+    nextDbError = { message: "rate_limit_exceeded" };
+    await expect(
+      executeExchangeSendMessage(mockSb, "auth-user-1", {
+        matchId: "match-1",
+        content: "📖 Hello\nשלום",
+      }),
+    ).resolves.toEqual({ ok: false, error: "rate_limit" });
+
+    nextDbError = { message: "unsafe_link_blocked" };
+    await expect(
+      executeExchangeSendMessage(mockSb, "auth-user-1", {
+        matchId: "match-1",
+        content: "📖 Hello\nשלום",
+      }),
+    ).resolves.toEqual({ ok: false, error: "unsafe_link" });
+
+    nextDbError = { message: 'new row violates row-level security policy for table "exchange_messages"' };
+    await expect(
+      executeExchangeSendMessage(mockSb, "auth-user-1", {
+        matchId: "blocked-or-nonmember-match",
+        content: "📖 Hello\nשלום",
+      }),
+    ).resolves.toEqual({ ok: false, error: "send_failed" });
+  });
+
+  it("uses canonical exchange_session_consents table name consistently across 0009 migration, Supabase types, and Realtime subscription", () => {
+    const sql0009 = readFileSync(resolve("drizzle/migrations/0009_human_ai_learning_loop.sql"), "utf8");
+    const exchangeSrc = readFileSync(resolve("src/lib/exchange.ts"), "utf8");
+    const typesSrc = readFileSync(resolve("src/integrations/supabase/types.ts"), "utf8");
+
+    expect(sql0009).toContain("CREATE TABLE public.exchange_session_consents");
+    expect(sql0009).toContain("ALTER PUBLICATION supabase_realtime ADD TABLE public.exchange_session_consents;");
+    expect(exchangeSrc).toContain('table: "exchange_session_consents"');
+    expect(typesSrc).toContain("exchange_session_consents:");
+
+    expect(sql0009).not.toContain("exchange_ai_consent");
+    expect(exchangeSrc).not.toContain("exchange_ai_consent");
+    expect(typesSrc).not.toContain("exchange_ai_consent");
   });
 });

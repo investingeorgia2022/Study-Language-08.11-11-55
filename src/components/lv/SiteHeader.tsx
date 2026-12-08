@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowLeftRight, BookMarked, BookOpen, Brain, Dumbbell, GraduationCap, Home, Library, MonitorSmartphone, MoreHorizontal, ScanText, ScrollText, Settings2, Sparkles, Users } from "lucide-react";
+import { ArrowLeftRight, BookMarked, BookOpen, Brain, Dumbbell, GraduationCap, Home, Library, MapPin, MonitorSmartphone, MoreHorizontal, ScanText, ScrollText, Settings2, Sparkles, Users } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useT } from "@/lib/i18n";
 import { LangSwitch } from "./LangSwitch";
@@ -18,6 +18,7 @@ const primaryLinks = [
 ] as const;
 
 const secondaryLinks = [
+  { to: "/missions", label: "მისიები", icon: MapPin },
   { to: "/circles", label: "კლუბები", icon: BookMarked },
   { to: "/exchange", label: "გაცვლა", icon: ArrowLeftRight },
   { to: "/scan", label: "სკანირება", icon: ScanText },
@@ -30,6 +31,7 @@ const allLinks = [...primaryLinks, ...secondaryLinks];
 // Compact mobile top bar shows quick Life-to-Lesson shortcut; secondary routes live in the overflow menu on phones.
 const MOBILE_DIRECT = new Set<string>(["/lesson"]);
 const MOBILE_MENU_LINKS = [
+  { to: "/missions", label: "მისიები", icon: MapPin },
   { to: "/intelligence", label: "ინტელექტი", icon: Brain },
   { to: "/library", label: "ბიბლიოთეკა", icon: ScrollText },
   { to: "/scan", label: "სკანირება", icon: ScanText },

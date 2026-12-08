@@ -253,6 +253,48 @@ export const exchangePrepRoleplay = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => prepRoleplayAi(data));
 
+export async function executeExchangeSendMessage(
+  supabase: SupabaseClient<Database>,
+  userId: string,
+  data: {
+    matchId: string;
+    content: string;
+    audioUrl?: string | undefined;
+  },
+) {
+  let cleanContent = data.content.trim();
+  if (!data.audioUrl || cleanContent.length > 0) {
+    const mod = moderateExchangeText(data.content);
+    if (!mod.ok) {
+      return { ok: false as const, error: mod.reason };
+    }
+    cleanContent = mod.cleanText;
+  }
+
+  if (data.audioUrl) {
+    if (
+      !data.audioUrl.startsWith(`${data.matchId}/`) ||
+      data.audioUrl.includes("..") ||
+      !/^[a-f0-9-]+\/[A-Za-z0-9._-]+$/i.test(data.audioUrl)
+    ) {
+      return { ok: false as const, error: "invalid_audio_path" as const };
+    }
+  }
+
+  const { error } = await supabase.from("exchange_messages").insert({
+    match_id: data.matchId,
+    sender_id: userId,
+    content: cleanContent,
+    ...(data.audioUrl ? { audio_url: data.audioUrl } : {}),
+  });
+  if (error) {
+    if (error.message.includes("rate_limit_exceeded")) return { ok: false as const, error: "rate_limit" as const };
+    if (error.message.includes("unsafe_link_blocked")) return { ok: false as const, error: "unsafe_link" as const };
+    return { ok: false as const, error: "send_failed" as const };
+  }
+  return { ok: true as const, error: null };
+}
+
 export const exchangeSendMessage = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) =>
@@ -262,39 +304,9 @@ export const exchangeSendMessage = createServerFn({ method: "POST" })
       audioUrl: z.string().max(300).optional(),
     }).parse(d),
   )
-  .handler(async ({ data, context }) => {
-    let cleanContent = data.content.trim();
-    if (!data.audioUrl || cleanContent.length > 0) {
-      const mod = moderateExchangeText(data.content);
-      if (!mod.ok) {
-        return { ok: false as const, error: mod.reason };
-      }
-      cleanContent = mod.cleanText;
-    }
-
-    if (data.audioUrl) {
-      if (
-        !data.audioUrl.startsWith(`${data.matchId}/`) ||
-        data.audioUrl.includes("..") ||
-        !/^[a-f0-9-]+\/[A-Za-z0-9._-]+$/i.test(data.audioUrl)
-      ) {
-        return { ok: false as const, error: "invalid_audio_path" as const };
-      }
-    }
-
-    const { error } = await context.supabase.from("exchange_messages").insert({
-      match_id: data.matchId,
-      sender_id: context.userId,
-      content: cleanContent,
-      ...(data.audioUrl ? { audio_url: data.audioUrl } : {}),
-    });
-    if (error) {
-      if (error.message.includes("rate_limit_exceeded")) return { ok: false as const, error: "rate_limit" as const };
-      if (error.message.includes("unsafe_link_blocked")) return { ok: false as const, error: "unsafe_link" as const };
-      return { ok: false as const, error: "send_failed" as const };
-    }
-    return { ok: true as const, error: null };
-  });
+  .handler(async ({ data, context }) =>
+    executeExchangeSendMessage(context.supabase, context.userId, data),
+  );
 
 export const exchangeGenerateSessionFeedback = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])

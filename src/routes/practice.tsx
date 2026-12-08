@@ -29,7 +29,7 @@ const MORE = [
   { to: "/walk", label: "აუდიო გასეირნება", text: "ივარჯიშე ეკრანის გარეშე", icon: Footprints },
   { to: "/coach", label: "ხმამაღლა კითხვა", text: "მწვრთნელი გისმენს", icon: Volume2 },
   { to: "/write", label: "ასოების წერა", text: "გამოიყვანე თითით", icon: PenLine },
-  { to: "/missions", label: "მისიები", text: "იპოვე ებრაული ირგვლივ", icon: MapPin },
+  { to: "/missions", label: "მისიები", text: "რეალური სცენარები და ფოტო-მისიები", icon: MapPin },
   { to: "/tree", label: "ფესვების ხე", text: "იზრდება შენთან ერთად", icon: TreeDeciduous },
 ] as const;
 

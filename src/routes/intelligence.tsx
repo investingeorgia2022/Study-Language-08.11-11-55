@@ -821,6 +821,21 @@ export function IntelligenceWorkspace() {
             </Button>
           </div>
         )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-secondary/35 px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold">{t("რეალისტური სიტუაციების სცენარები")}</p>
+            <p className="text-xs text-muted-foreground">
+              {t("გამოსცადე უნარები ყოველდღიურ, სამგზავრო და სასწავლო სიმულაციებში.")}
+            </p>
+          </div>
+          <Button asChild size="sm" variant="outline" className="min-h-10 rounded-full">
+            <Link to="/missions">
+              <span>{t("მისიების გახსნა")}</span>
+              <ArrowRight className="h-3.5 w-3.5 rtl:-scale-x-100" />
+            </Link>
+          </Button>
+        </div>
       </section>
 
       {/* 2. 8-Dimension Skill Map */}

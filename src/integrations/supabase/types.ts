@@ -1169,11 +1169,183 @@ export type Database = {
         }
         Relationships: []
       }
+      mission_attempts: {
+        Row: {
+          id: string
+          owner_id: string
+          profile_id: string
+          client_attempt_id: string
+          mission_id: string
+          target_lang: string
+          difficulty: string
+          evaluation_mode: string
+          status: string
+          current_step_id: string
+          step_states: Json
+          transcript: Json
+          hints_used: number
+          retries_count: number
+          score: number | null
+          independent_pass: boolean
+          simulation_only: boolean
+          reflection_note: string
+          real_world_self_report: Json | null
+          started_at: string
+          completed_at: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          owner_id: string
+          profile_id?: string
+          client_attempt_id: string
+          mission_id: string
+          target_lang: string
+          difficulty?: string
+          evaluation_mode?: string
+          status?: string
+          current_step_id: string
+          step_states?: Json
+          transcript?: Json
+          hints_used?: number
+          retries_count?: number
+          score?: number | null
+          independent_pass?: boolean
+          simulation_only?: boolean
+          reflection_note?: string
+          real_world_self_report?: Json | null
+          started_at?: string
+          completed_at?: string | null
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          owner_id?: string
+          profile_id?: string
+          client_attempt_id?: string
+          mission_id?: string
+          target_lang?: string
+          difficulty?: string
+          evaluation_mode?: string
+          status?: string
+          current_step_id?: string
+          step_states?: Json
+          transcript?: Json
+          hints_used?: number
+          retries_count?: number
+          score?: number | null
+          independent_pass?: boolean
+          simulation_only?: boolean
+          reflection_note?: string
+          real_world_self_report?: Json | null
+          started_at?: string
+          completed_at?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      mission_reward_claims: {
+        Row: {
+          id: string
+          owner_id: string
+          profile_id: string
+          mission_id: string
+          attempt_id: string
+          claim_period_key: string
+          xp_awarded: number
+          mastery_tier: string
+          claimed_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          owner_id: string
+          profile_id?: string
+          mission_id: string
+          attempt_id: string
+          claim_period_key: string
+          xp_awarded: number
+          mastery_tier: string
+          claimed_at?: string
+        }
+        Update: {
+          id?: string
+          owner_id?: string
+          profile_id?: string
+          mission_id?: string
+          attempt_id?: string
+          claim_period_key?: string
+          xp_awarded?: number
+          mastery_tier?: string
+          claimed_at?: string
+        }
+        Relationships: []
+      }
+      mission_preferences: {
+        Row: {
+          id: string
+          owner_id: string
+          profile_id: string
+          dismissed_mission_ids: string[]
+          preferred_challenge: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          owner_id: string
+          profile_id?: string
+          dismissed_mission_ids?: string[]
+          preferred_challenge?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          owner_id?: string
+          profile_id?: string
+          dismissed_mission_ids?: string[]
+          preferred_challenge?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
+      complete_mission_and_claim_reward: {
+        Args: {
+          _owner_id: string
+          _profile_id: string
+          _client_attempt_id: string
+          _mission_id: string
+          _target_lang: string
+          _difficulty: string
+          _evaluation_mode: string
+          _current_step_id: string
+          _completed_step_ids: string[]
+          _step_states: Json
+          _transcript: Json
+          _hints_used: number
+          _retries_count: number
+          _score: number
+          _reflection_note: string
+          _real_world_self_report: Json | null
+          _started_at: string
+          _completed_at: string
+          _claim_period_key: string
+          _mastery_tier: string
+          _required_step_ids: string[]
+        }
+        Returns: {
+          already_claimed: boolean
+          xp_awarded: number
+          mastery_tier: string
+          claim_period_key: string
+        }[]
+      }
       correct_exchange_message: {
         Args: { _corrected: string; _explanation: string; _message: string }
         Returns: undefined

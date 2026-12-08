@@ -5,8 +5,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { BookmarkCheck, BookmarkPlus, BookOpenText, Loader2, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { supabase } from "@/integrations/supabase/client";
-import { exchangePolish, exchangeStoryOpening, exchangeStoryReview } from "@/lib/exchange.functions";
+import { exchangePolish, exchangeSendMessage, exchangeStoryOpening, exchangeStoryReview } from "@/lib/exchange.functions";
 import { qk, type XLang, type XMessage, type XProfile } from "@/lib/exchange";
 import { useT } from "@/lib/i18n";
 import { detectLang } from "@/lib/text";
@@ -80,6 +79,7 @@ export function StoryMode({
   const t = useT();
   const qc = useQueryClient();
   const openFn = useServerFn(exchangeStoryOpening);
+  const sendFn = useServerFn(exchangeSendMessage);
   const reviewFn = useServerFn(exchangeStoryReview);
   const native = me.native_language as XLang;
   const shared = me.interests.filter((i) => partner.interests.includes(i));
@@ -104,11 +104,29 @@ export function StoryMode({
     mutationFn: async () => {
       const r = await openFn({ data: { a: native, b: partner.native_language as XLang, interests: shared.length ? shared : me.interests } });
       if (r.error) throw new Error(r.error);
-      const { error } = await supabase.from("exchange_messages").insert({ match_id: matchId, sender_id: me.user_id, content: `${STORY_MARK} ${r.a}\n${r.b}` });
-      if (error) throw error;
+      const sent = await sendFn({
+        data: {
+          matchId,
+          content: `${STORY_MARK} ${r.a}\n${r.b}`,
+        },
+      });
+      if (!sent.ok) throw new Error(sent.error ?? "send_failed");
     },
     onSuccess: () => { review.reset(); setSaved([]); void qc.invalidateQueries({ queryKey: qk.messages(matchId) }); },
-    onError: () => toast.error(t("ამბის დაწყება ახლა ვერ მოხერხდა. სცადე ხელახლა.")),
+    onError: (err) => {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg === "unsafe_link") {
+        toast.error(t("საეჭვო ან შემოკლებული ბმული დაიბლოკა უსაფრთხოების მიზნით."));
+      } else if (msg === "scam_or_pii") {
+        toast.error(t("პირადი/ფინანსური მონაცემების გაზიარება ან თაღლითობის მსგავსი ტექსტი დაიბლოკა."));
+      } else if (msg === "rate_limit") {
+        toast.error(t("ძალიან ბევრი შეტყობინება — ცოტა ხნით შეჩერდი."));
+      } else if (msg === "harassment" || msg === "spam_flood") {
+        toast.error(t("შეტყობინება დაიბლოკა უსაფრთხოების წესებით."));
+      } else {
+        toast.error(t("ამბის დაწყება ახლა ვერ მოხერხდა. სცადე ხელახლა."));
+      }
+    },
   });
   const keep = (phrase: string, meaning: string) => {
     const src = detectLang(phrase) ?? "he";
