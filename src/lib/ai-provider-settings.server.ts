@@ -1,0 +1,1411 @@
+// Server-only AI Provider Settings manager:
+// - AES-256-GCM encrypted persistence in public.ai_provider_settings (via service_role)
+// - Fail-closed server-side Bearer JWT + administrator role enforcement
+// - Real Google Gemini API key authentication, model discovery, and per-model probing
+// - Never exposes full API keys, never falls back to plaintext DB or client storage, never logs secrets.
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import { ApiError, GoogleGenAI, type Model } from "@google/genai";
+import { createClient } from "@supabase/supabase-js";
+import type { Json } from "@/integrations/supabase/types";
+import {
+  DEFAULT_GENERATION_MODEL,
+  DEFAULT_TRANSCRIPTION_MODEL,
+  type AccessibleGeminiModel,
+  type AiAuthProbeResult,
+  type AiConnectionTestResult,
+  type AiCredentialSource,
+  type AiDiagnosticStatus,
+  type AiModelProbeResult,
+  type AiPersistenceStatus,
+  type AiProviderSettingsView,
+} from "./ai-provider-settings";
+
+const ENCRYPTION_PREFIX = "v1";
+const HKDF_SALT = Buffer.from("linguavision-ai-provider-settings-v1", "utf8");
+const HKDF_INFO = Buffer.from("aes-256-gcm-gemini-api-key", "utf8");
+const MIN_ENCRYPTION_SECRET_LEN = 16;
+const PROBE_TIMEOUT_MS = 12_000;
+const RUNTIME_CACHE_TTL_MS = 30_000;
+
+export type StoredAiProviderRecord = {
+  encryptedApiKey: string | null;
+  keyHint: string | null;
+  keyUpdatedAt: string | null;
+  generationModel: string;
+  transcriptionModel: string;
+  lastTestStatus: AiDiagnosticStatus | null;
+  lastTestAt: string | null;
+  lastTestMessage: string | null;
+  lastGenerationTest: AiModelProbeResult | null;
+  lastTranscriptionTest: AiModelProbeResult | null;
+  updatedBy: string | null;
+  updatedAt: string;
+};
+
+export type AiProviderStoreAdapter = {
+  mode: "encrypted_store" | "unconfigured";
+  missingConfig: () => string[];
+  load: () => Promise<StoredAiProviderRecord | null>;
+  save: (record: StoredAiProviderRecord) => Promise<void>;
+};
+
+export type VerifiedAuthUser = {
+  id: string;
+  email: string | null;
+  emailConfirmed: boolean;
+  appMetadata: Record<string, unknown>;
+};
+
+export type GeminiProbeClient = {
+  models: {
+    list: (params?: { config?: { pageSize?: number } }) => Promise<AsyncIterable<Model> | { page?: Model[] }>;
+    generateContent: (params: {
+      model: string;
+      contents: string;
+      config?: { abortSignal?: AbortSignal };
+    }) => Promise<{ text?: string | undefined }>;
+  };
+  interactions: {
+    create: (
+      params: Record<string, unknown>,
+      options?: { signal?: AbortSignal },
+    ) => Promise<{
+      output_text?: string | undefined;
+      steps?: Array<{ type?: string | undefined; content?: Array<{ type?: string | undefined; text?: string | undefined }> | undefined }> | undefined;
+    }>;
+  };
+};
+
+export type AiSettingsServerDeps = {
+  store?: AiProviderStoreAdapter;
+  encryptionSecret?: string;
+  verifyUser?: (token: string) => Promise<
+    | { ok: true; user: VerifiedAuthUser }
+    | { ok: false; status: 401 | 503; error: "unauthorized" | "auth_unconfigured"; message: string }
+  >;
+  checkAdminTable?: (userId: string) => Promise<boolean>;
+  createGeminiClient?: (apiKey: string, apiVersion: "v1" | "v1beta") => GeminiProbeClient;
+  now?: () => Date;
+};
+
+// ---- Encryption & Secret Redaction ----
+
+function deriveAesKey(secret: string): Buffer {
+  const clean = secret.trim();
+  if (clean.length < MIN_ENCRYPTION_SECRET_LEN) {
+    throw new Error("AI_SETTINGS_ENCRYPTION_KEY must be at least 16 characters");
+  }
+  const derived = hkdfSync("sha256", Buffer.from(clean, "utf8"), HKDF_SALT, HKDF_INFO, 32);
+  return Buffer.from(derived);
+}
+
+export function getEncryptionSecret(override?: string): string {
+  return (override ?? process.env["AI_SETTINGS_ENCRYPTION_KEY"] ?? "").trim();
+}
+
+export function isValidEncryptionSecret(secret: string): boolean {
+  return secret.trim().length >= MIN_ENCRYPTION_SECRET_LEN;
+}
+
+export function encryptApiKey(plaintext: string, encryptionSecret: string): string {
+  const trimmed = plaintext.trim();
+  if (!trimmed) {
+    throw new Error("Cannot encrypt an empty API key");
+  }
+  const key = deriveAesKey(encryptionSecret);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const encrypted = Buffer.concat([cipher.update(trimmed, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${ENCRYPTION_PREFIX}:${iv.toString("base64url")}:${tag.toString("base64url")}:${encrypted.toString("base64url")}`;
+}
+
+export function decryptApiKey(payload: string, encryptionSecret: string): string {
+  const parts = payload.split(":");
+  if (parts.length !== 4 || parts[0] !== ENCRYPTION_PREFIX) {
+    throw new Error("Invalid encrypted credential envelope");
+  }
+  const iv = Buffer.from(parts[1]!, "base64url");
+  const tag = Buffer.from(parts[2]!, "base64url");
+  const ciphertext = Buffer.from(parts[3]!, "base64url");
+  if (iv.length !== 12 || tag.length !== 16 || ciphertext.length === 0) {
+    throw new Error("Corrupted encrypted credential envelope");
+  }
+  const key = deriveAesKey(encryptionSecret);
+  const decipher = createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  return decrypted.toString("utf8").trim();
+}
+
+export function maskApiKey(apiKey: string): string {
+  const trimmed = apiKey.trim();
+  if (!trimmed) return "";
+  if (trimmed.length >= 12) {
+    return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
+  }
+  return "••••••••";
+}
+
+export function redactSensitiveText(raw: string, knownSecrets: string[] = []): string {
+  let out = raw;
+  for (const secret of knownSecrets) {
+    const trimmed = secret.trim();
+    if (trimmed.length >= 6) {
+      out = out.split(trimmed).join("[REDACTED]");
+    }
+  }
+  out = out.replace(/AIza[0-9A-Za-z_-]{8,}/g, "[REDACTED_KEY]");
+  out = out.replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]");
+  out = out.replace(/([?&]key=)[^&\s]+/gi, "$1[REDACTED]");
+  return out.replace(/\s+/g, " ").trim().slice(0, 320);
+}
+
+// ---- Runtime Cache & Store Override ----
+
+export type RuntimeGeminiConfigResult =
+  | {
+      ok: true;
+      apiKey: string;
+      generationModel: string;
+      transcriptionModel: string;
+      source: AiCredentialSource;
+    }
+  | {
+      ok: false;
+      error: "configuration_error" | "persistence_unavailable";
+      message: string;
+    };
+
+let storeOverrideForTests: AiProviderStoreAdapter | null = null;
+let runtimeCache: {
+  expiresAt: number;
+  config: Extract<RuntimeGeminiConfigResult, { ok: true }>;
+} | null = null;
+
+export function invalidateRuntimeGeminiConfigCache(): void {
+  runtimeCache = null;
+}
+
+export function setAiProviderStoreOverrideForTests(adapter: AiProviderStoreAdapter | null): void {
+  storeOverrideForTests = adapter;
+  invalidateRuntimeGeminiConfigCache();
+}
+
+function getSupabasePersistenceMissingConfig(encryptionSecretOverride?: string): string[] {
+  const missing: string[] = [];
+  if (!process.env["SUPABASE_URL"]?.trim()) missing.push("SUPABASE_URL");
+  if (!process.env["SUPABASE_SERVICE_ROLE_KEY"]?.trim()) missing.push("SUPABASE_SERVICE_ROLE_KEY");
+  const enc = getEncryptionSecret(encryptionSecretOverride);
+  if (!isValidEncryptionSecret(enc)) missing.push("AI_SETTINGS_ENCRYPTION_KEY");
+  return missing;
+}
+
+function parseModelProbe(raw: unknown): AiModelProbeResult | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj["status"] !== "string" ||
+    typeof obj["model"] !== "string" ||
+    typeof obj["testedAt"] !== "string" ||
+    typeof obj["message"] !== "string"
+  ) {
+    return null;
+  }
+  return {
+    status: obj["status"] as AiDiagnosticStatus,
+    model: obj["model"],
+    testedAt: obj["testedAt"],
+    message: obj["message"],
+  };
+}
+
+function createDefaultStoreAdapter(encryptionSecretOverride?: string): AiProviderStoreAdapter {
+  if (storeOverrideForTests) {
+    return storeOverrideForTests;
+  }
+
+  const missing = getSupabasePersistenceMissingConfig(encryptionSecretOverride);
+  if (missing.length > 0) {
+    return {
+      mode: "unconfigured",
+      missingConfig: () => missing,
+      load: async () => null,
+      save: async () => {
+        throw new Error(`persistence_unavailable:${missing.join(",")}`);
+      },
+    };
+  }
+
+  return {
+    mode: "encrypted_store",
+    missingConfig: () => [],
+    load: async () => {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const { data, error } = await supabaseAdmin
+        .from("ai_provider_settings")
+        .select("*")
+        .eq("id", "global")
+        .maybeSingle();
+      if (error) {
+        throw new Error(`db_load_failed:${error.message}`);
+      }
+      if (!data) return null;
+      return {
+        encryptedApiKey: data.encrypted_api_key,
+        keyHint: data.key_hint,
+        keyUpdatedAt: data.key_updated_at,
+        generationModel: data.generation_model || DEFAULT_GENERATION_MODEL,
+        transcriptionModel: data.transcription_model || DEFAULT_TRANSCRIPTION_MODEL,
+        lastTestStatus: (data.last_test_status as AiDiagnosticStatus | null) ?? null,
+        lastTestAt: data.last_test_at,
+        lastTestMessage: data.last_test_message,
+        lastGenerationTest: parseModelProbe(data.last_generation_test),
+        lastTranscriptionTest: parseModelProbe(data.last_transcription_test),
+        updatedBy: data.updated_by,
+        updatedAt: data.updated_at,
+      };
+    },
+    save: async (record: StoredAiProviderRecord) => {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const { error } = await supabaseAdmin.from("ai_provider_settings").upsert(
+        {
+          id: "global",
+          provider: "google_gemini",
+          encrypted_api_key: record.encryptedApiKey,
+          key_hint: record.keyHint,
+          key_updated_at: record.keyUpdatedAt,
+          generation_model: record.generationModel,
+          transcription_model: record.transcriptionModel,
+          last_test_status: record.lastTestStatus,
+          last_test_at: record.lastTestAt,
+          last_test_message: record.lastTestMessage,
+          last_generation_test: record.lastGenerationTest as unknown as Json,
+          last_transcription_test: record.lastTranscriptionTest as unknown as Json,
+          updated_by: record.updatedBy,
+          updated_at: record.updatedAt,
+        },
+        { onConflict: "id" },
+      );
+      if (error) {
+        throw new Error(`db_save_failed:${error.message}`);
+      }
+    },
+  };
+}
+
+export function getPersistenceStatus(deps?: AiSettingsServerDeps): AiPersistenceStatus {
+  const store = deps?.store ?? createDefaultStoreAdapter(deps?.encryptionSecret);
+  const missing = store.missingConfig();
+  return {
+    available: store.mode === "encrypted_store" && missing.length === 0,
+    mode: store.mode,
+    missingConfig: missing,
+  };
+}
+
+// ---- Runtime Gemini Resolution (called by src/lib/ai.server.ts) ----
+
+export async function resolveRuntimeGeminiConfig(
+  deps?: AiSettingsServerDeps,
+): Promise<RuntimeGeminiConfigResult> {
+  const nowMs = Date.now();
+  if (!deps?.store && !deps?.encryptionSecret && runtimeCache && runtimeCache.expiresAt > nowMs) {
+    return runtimeCache.config;
+  }
+
+  const envKey = process.env["GEMINI_API_KEY"]?.trim() ?? "";
+  const envGenModel = process.env["GEMINI_MODEL"]?.trim() || DEFAULT_GENERATION_MODEL;
+  const envTranscribeModel = process.env["GEMINI_TRANSCRIBE_MODEL"]?.trim() || DEFAULT_TRANSCRIPTION_MODEL;
+
+  const store = deps?.store ?? createDefaultStoreAdapter(deps?.encryptionSecret);
+  if (store.mode !== "encrypted_store") {
+    const dbConfiguredOrExpected =
+      Boolean(deps?.store) ||
+      Boolean(process.env["SUPABASE_URL"]?.trim()) ||
+      Boolean(process.env["SUPABASE_SERVICE_ROLE_KEY"]?.trim());
+
+    if (dbConfiguredOrExpected) {
+      runtimeCache = null;
+      const missing = store.missingConfig();
+      return {
+        ok: false,
+        error: "persistence_unavailable",
+        message: `AI provider settings persistence is unavailable (${missing.join(", ") || "unconfigured"}). Refusing silent fallback to environment credentials.`,
+      };
+    }
+
+    const resolved: Extract<RuntimeGeminiConfigResult, { ok: true }> = {
+      ok: true,
+      apiKey: envKey,
+      generationModel: envGenModel,
+      transcriptionModel: envTranscribeModel,
+      source: envKey ? "environment_secret" : "none",
+    };
+    if (!deps?.store && !deps?.encryptionSecret) {
+      runtimeCache = { expiresAt: nowMs + RUNTIME_CACHE_TTL_MS, config: resolved };
+    }
+    return resolved;
+  }
+
+  let record: StoredAiProviderRecord | null;
+  try {
+    record = await store.load();
+  } catch (err) {
+    runtimeCache = null;
+    console.error(
+      "AI provider settings database unavailable during runtime resolution",
+      err instanceof Error ? err.name : "error",
+    );
+    return {
+      ok: false,
+      error: "persistence_unavailable",
+      message: "AI provider settings database is unavailable; refusing silent fallback to environment credentials.",
+    };
+  }
+
+  const generationModel = record?.generationModel?.trim() || envGenModel;
+  const transcriptionModel = record?.transcriptionModel?.trim() || envTranscribeModel;
+
+  let apiKey = envKey;
+  let source: AiCredentialSource = envKey ? "environment_secret" : "none";
+
+  if (record?.encryptedApiKey) {
+    const encSecret = getEncryptionSecret(deps?.encryptionSecret);
+    let decrypted = "";
+    try {
+      decrypted = decryptApiKey(record.encryptedApiKey, encSecret);
+    } catch (err) {
+      runtimeCache = null;
+      console.error(
+        "Failed to decrypt stored AI provider credential",
+        err instanceof Error ? err.name : "error",
+      );
+      return {
+        ok: false,
+        error: "configuration_error",
+        message:
+          "Stored encrypted AI provider credential could not be decrypted; check AI_SETTINGS_ENCRYPTION_KEY or re-save the key in Settings.",
+      };
+    }
+    if (!decrypted) {
+      runtimeCache = null;
+      return {
+        ok: false,
+        error: "configuration_error",
+        message: "Stored encrypted AI provider credential decrypted to an empty value.",
+      };
+    }
+    apiKey = decrypted;
+    source = "encrypted_store";
+  }
+
+  const resolved: Extract<RuntimeGeminiConfigResult, { ok: true }> = {
+    ok: true,
+    apiKey,
+    generationModel,
+    transcriptionModel,
+    source,
+  };
+  if (!deps?.store && !deps?.encryptionSecret) {
+    runtimeCache = {
+      expiresAt: nowMs + RUNTIME_CACHE_TTL_MS,
+      config: resolved,
+    };
+  }
+  return resolved;
+}
+
+// ---- Server-Side Authentication & Admin Authorization ----
+
+async function verifySupabaseBearerUser(token: string): Promise<
+  | { ok: true; user: VerifiedAuthUser }
+  | { ok: false; status: 401 | 503; error: "unauthorized" | "auth_unconfigured"; message: string }
+> {
+  const supabaseUrl = process.env["SUPABASE_URL"]?.trim();
+  const supabaseKey =
+    process.env["SUPABASE_SERVICE_ROLE_KEY"]?.trim() ||
+    process.env["SUPABASE_PUBLISHABLE_KEY"]?.trim();
+
+  if (!supabaseUrl || !supabaseKey) {
+    return {
+      ok: false,
+      status: 503,
+      error: "auth_unconfigured",
+      message: "Server authentication is not configured (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY/SUPABASE_PUBLISHABLE_KEY are required).",
+    };
+  }
+
+  try {
+    const supabase = createClient(supabaseUrl, supabaseKey, {
+      auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
+    });
+    const { data, error } = await supabase.auth.getUser(token);
+    if (error || !data?.user?.id) {
+      return {
+        ok: false,
+        status: 401,
+        error: "unauthorized",
+        message: "Invalid or expired session token.",
+      };
+    }
+    const u = data.user;
+    return {
+      ok: true,
+      user: {
+        id: u.id,
+        email: u.email ?? null,
+        emailConfirmed: Boolean(u.email_confirmed_at || u.confirmed_at),
+        appMetadata: (u.app_metadata && typeof u.app_metadata === "object"
+          ? u.app_metadata
+          : {}) as Record<string, unknown>,
+      },
+    };
+  } catch {
+    return {
+      ok: false,
+      status: 401,
+      error: "unauthorized",
+      message: "Authentication verification failed.",
+    };
+  }
+}
+
+async function checkSupabaseAdminTable(userId: string): Promise<boolean> {
+  if (!process.env["SUPABASE_URL"]?.trim() || !process.env["SUPABASE_SERVICE_ROLE_KEY"]?.trim()) {
+    return false;
+  }
+  try {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data, error } = await supabaseAdmin
+      .from("app_admins")
+      .select("role")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) return false;
+    return data?.role === "admin";
+  } catch {
+    return false;
+  }
+}
+
+function parseCsvList(raw: string | undefined): Set<string> {
+  if (!raw) return new Set();
+  return new Set(
+    raw
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  );
+}
+
+export async function isVerifiedAdminUser(
+  user: VerifiedAuthUser,
+  deps?: AiSettingsServerDeps,
+): Promise<boolean> {
+  // 1. Trusted server-controlled app_metadata (never user_metadata)
+  if (user.appMetadata["role"] === "admin" || user.appMetadata["is_admin"] === true) {
+    return true;
+  }
+
+  // 2. Explicit server env allowlist by user ID
+  const adminIds = parseCsvList(process.env["AI_ADMIN_USER_IDS"]);
+  if (adminIds.has(user.id.toLowerCase())) {
+    return true;
+  }
+
+  // 3. Explicit server env allowlist by verified email
+  if (user.emailConfirmed && user.email) {
+    const adminEmails = parseCsvList(process.env["AI_ADMIN_EMAILS"] || process.env["ADMIN_EMAILS"]);
+    if (adminEmails.has(user.email.toLowerCase())) {
+      return true;
+    }
+  }
+
+  // 4. Database-backed app_admins table (checked via service_role on server)
+  const checkTable = deps?.checkAdminTable ?? checkSupabaseAdminTable;
+  return await checkTable(user.id);
+}
+
+export type AdminAuthResult =
+  | { ok: true; user: VerifiedAuthUser }
+  | {
+      ok: false;
+      status: 401 | 403 | 503;
+      error: "unauthorized" | "forbidden" | "auth_unconfigured";
+      message: string;
+    };
+
+export async function requireAiAdmin(
+  request: Request,
+  deps?: AiSettingsServerDeps,
+): Promise<AdminAuthResult> {
+  const authHeader = request.headers.get("authorization")?.trim() ?? "";
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return {
+      ok: false,
+      status: 401,
+      error: "unauthorized",
+      message: "Authentication required.",
+    };
+  }
+  const token = authHeader.slice(7).trim();
+  if (!token || token.split(".").length !== 3) {
+    return {
+      ok: false,
+      status: 401,
+      error: "unauthorized",
+      message: "Invalid bearer token.",
+    };
+  }
+
+  const verified = deps?.verifyUser
+    ? await deps.verifyUser(token)
+    : await verifySupabaseBearerUser(token);
+  if (!verified.ok) {
+    return verified;
+  }
+
+  const isAdmin = await isVerifiedAdminUser(verified.user, deps);
+  if (!isAdmin) {
+    return {
+      ok: false,
+      status: 403,
+      error: "forbidden",
+      message: "Administrator privileges are required to manage AI provider settings.",
+    };
+  }
+
+  return { ok: true, user: verified.user };
+}
+
+// ---- Gemini Diagnostic Classification & Probing ----
+
+function defaultCreateGeminiClient(apiKey: string, apiVersion: "v1" | "v1beta"): GeminiProbeClient {
+  const ai = new GoogleGenAI({
+    apiKey,
+    ...(apiVersion === "v1beta" ? { apiVersion: "v1beta" } : {}),
+    httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+  });
+  return ai as unknown as GeminiProbeClient;
+}
+
+export function classifyGeminiDiagnosticsError(
+  err: unknown,
+  knownSecrets: string[] = [],
+): { status: AiDiagnosticStatus; message: string } {
+  if (err instanceof Error) {
+    if (err.name === "AbortError" || err.name === "TimeoutError" || /timed?\s*out|abort/i.test(err.message)) {
+      return { status: "timeout", message: "The provider request timed out before completing." };
+    }
+  }
+
+  const obj = err && typeof err === "object" ? (err as Record<string, unknown>) : null;
+  const httpStatus =
+    err instanceof ApiError
+      ? err.status
+      : typeof obj?.["status"] === "number"
+        ? obj["status"]
+        : typeof obj?.["statusCode"] === "number"
+          ? obj["statusCode"]
+          : typeof obj?.["httpStatus"] === "number"
+            ? obj["httpStatus"]
+            : undefined;
+  const code = typeof obj?.["code"] === "string" ? obj["code"] : "";
+  const rawMessage =
+    err instanceof Error
+      ? err.message
+      : typeof obj?.["message"] === "string"
+        ? obj["message"]
+        : "";
+  const bodyStr =
+    typeof obj?.["body"] === "string"
+      ? obj["body"]
+      : obj?.["error"] && typeof obj["error"] === "object"
+        ? JSON.stringify(obj["error"])
+        : "";
+  const combined = `${code}\n${rawMessage}\n${bodyStr}`;
+
+  if (
+    httpStatus === 401 ||
+    code === "UNAUTHENTICATED" ||
+    code === "API_KEY_INVALID" ||
+    /API_KEY_INVALID|API key not valid|invalid api key|UNAUTHENTICATED/i.test(combined)
+  ) {
+    return {
+      status: "invalid_credentials",
+      message: "The Google Gemini API key was rejected as invalid.",
+    };
+  }
+
+  if (httpStatus === 403 || code === "PERMISSION_DENIED" || /PERMISSION_DENIED|not authorized|forbidden|disabled/i.test(combined)) {
+    return {
+      status: "permission_denied",
+      message: "Permission denied for this API key or requested resource.",
+    };
+  }
+
+  if (
+    httpStatus === 404 ||
+    code === "NOT_FOUND" ||
+    /NOT_FOUND|model.*not found|is not found for API version|not supported for generateContent|unsupported model/i.test(
+      combined,
+    )
+  ) {
+    return {
+      status: "model_not_found",
+      message: "The configured model was not found or is not accessible to this API key.",
+    };
+  }
+
+  if (httpStatus === 429 || code === "RESOURCE_EXHAUSTED" || /RESOURCE_EXHAUSTED|rate.?limit|quota/i.test(combined)) {
+    return {
+      status: "rate_limited",
+      message: "Google Gemini rate limit or quota exceeded for this key.",
+    };
+  }
+
+  if (httpStatus === 408 || httpStatus === 504 || code === "DEADLINE_EXCEEDED" || /DEADLINE_EXCEEDED|timed?\s*out/i.test(combined)) {
+    return {
+      status: "timeout",
+      message: "The Google Gemini request timed out.",
+    };
+  }
+
+  const safeSnippet = redactSensitiveText(rawMessage, knownSecrets);
+  return {
+    status: "provider_unavailable",
+    message: safeSnippet
+      ? `Google Gemini provider error: ${safeSnippet}`
+      : "Google Gemini provider is currently unavailable.",
+  };
+}
+
+function normalizeModelId(name: string): string {
+  return name.replace(/^models\//, "").trim();
+}
+
+function buildMinimalSilentWavBase64(): string {
+  // 0.1s of 16kHz 16-bit mono silence (3200 bytes PCM + 44-byte RIFF/WAVE header)
+  const numSamples = 1600;
+  const dataBytes = numSamples * 2;
+  const buf = Buffer.alloc(44 + dataBytes, 0);
+  buf.write("RIFF", 0, "ascii");
+  buf.writeUInt32LE(36 + dataBytes, 4);
+  buf.write("WAVE", 8, "ascii");
+  buf.write("fmt ", 12, "ascii");
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20); // PCM
+  buf.writeUInt16LE(1, 22); // Mono
+  buf.writeUInt32LE(16_000, 24);
+  buf.writeUInt32LE(32_000, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36, "ascii");
+  buf.writeUInt32LE(dataBytes, 40);
+  return buf.toString("base64");
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, abortCtrl: AbortController): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => {
+          abortCtrl.abort();
+          const err = new Error("timeout");
+          err.name = "TimeoutError";
+          reject(err);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+async function collectModelsFromPager(pagerOrList: AsyncIterable<Model> | { page?: Model[] }): Promise<Model[]> {
+  const out: Model[] = [];
+  if (Symbol.asyncIterator in pagerOrList) {
+    for await (const m of pagerOrList as AsyncIterable<Model>) {
+      out.push(m);
+      if (out.length >= 250) break;
+    }
+    return out;
+  }
+  if (Array.isArray(pagerOrList.page)) {
+    return pagerOrList.page;
+  }
+  return out;
+}
+
+export async function listAccessibleGeminiModels(
+  apiKey: string,
+  deps?: AiSettingsServerDeps,
+): Promise<
+  | { ok: true; testedAt: string; models: AccessibleGeminiModel[] }
+  | { ok: false; status: AiDiagnosticStatus; testedAt: string; message: string; models: [] }
+> {
+  const testedAt = (deps?.now?.() ?? new Date()).toISOString();
+  const cleanKey = apiKey.trim();
+  if (!cleanKey) {
+    return {
+      ok: false,
+      status: "missing_credentials",
+      testedAt,
+      message: "No Gemini API key is configured.",
+      models: [],
+    };
+  }
+
+  const factory = deps?.createGeminiClient ?? defaultCreateGeminiClient;
+  const merged = new Map<string, AccessibleGeminiModel>();
+  let anySucceeded = false;
+  let lastError: unknown = null;
+
+  for (const apiVersion of ["v1", "v1beta"] as const) {
+    const abortCtrl = new AbortController();
+    try {
+      const client = factory(cleanKey, apiVersion);
+      const pager = await withTimeout(client.models.list({ config: { pageSize: 100 } }), PROBE_TIMEOUT_MS, abortCtrl);
+      const models = await collectModelsFromPager(pager);
+      anySucceeded = true;
+
+      for (const m of models) {
+        const rawName = m.name ?? "";
+        const id = normalizeModelId(rawName);
+        if (!id) continue;
+        const actions = Array.isArray(m.supportedActions)
+          ? m.supportedActions.filter((a): a is string => typeof a === "string")
+          : [];
+        const existing = merged.get(id);
+        const combinedActions = Array.from(new Set([...(existing?.supportedActions ?? []), ...actions]));
+        const combinedVersions = Array.from(new Set([...(existing?.apiVersions ?? []), apiVersion])) as (
+          | "v1"
+          | "v1beta"
+        )[];
+
+        const lowerId = id.toLowerCase();
+        const isNonTextUtility =
+          lowerId.includes("embedding") ||
+          lowerId.includes("-tts") ||
+          lowerId.includes("imagen") ||
+          lowerId.includes("-image") ||
+          lowerId.includes("lyria");
+        const hasGenAction =
+          combinedActions.includes("generateContent") ||
+          combinedActions.includes("streamGenerateContent") ||
+          combinedActions.includes("createInteraction") ||
+          combinedActions.includes("bidiGenerateContent");
+
+        const supportsGeneration =
+          !isNonTextUtility && (hasGenAction || (combinedActions.length === 0 && lowerId.includes("gemini")));
+
+        const supportsTranscription =
+          lowerId.includes("transcribe") ||
+          (combinedVersions.includes("v1beta") &&
+            !isNonTextUtility &&
+            (lowerId.includes("gemini-3") || lowerId.includes("gemini-4") || lowerId.includes("gemini-2.5")) &&
+            (hasGenAction || combinedActions.length === 0));
+
+        merged.set(id, {
+          id,
+          displayName: (m.displayName || existing?.displayName || id).trim(),
+          description: (m.description || existing?.description || "").trim(),
+          supportedActions: combinedActions,
+          apiVersions: combinedVersions,
+          supportsGeneration,
+          supportsTranscription,
+        });
+      }
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  if (!anySucceeded) {
+    const classified = classifyGeminiDiagnosticsError(lastError, [cleanKey]);
+    return {
+      ok: false,
+      status: classified.status,
+      testedAt,
+      message: classified.message,
+      models: [],
+    };
+  }
+
+  const list = Array.from(merged.values()).sort((a, b) => a.id.localeCompare(b.id));
+  return { ok: true, testedAt, models: list };
+}
+
+export async function probeGeminiAuth(
+  apiKey: string,
+  deps?: AiSettingsServerDeps,
+): Promise<AiAuthProbeResult> {
+  const testedAt = (deps?.now?.() ?? new Date()).toISOString();
+  const cleanKey = apiKey.trim();
+  if (!cleanKey) {
+    return {
+      status: "missing_credentials",
+      testedAt,
+      message: "No Gemini API key is configured.",
+    };
+  }
+
+  const factory = deps?.createGeminiClient ?? defaultCreateGeminiClient;
+  const abortCtrl = new AbortController();
+  try {
+    const client = factory(cleanKey, "v1beta");
+    const pager = await withTimeout(client.models.list({ config: { pageSize: 5 } }), PROBE_TIMEOUT_MS, abortCtrl);
+    await collectModelsFromPager(pager);
+    return {
+      status: "connected",
+      testedAt,
+      message: "API key authenticated with Google Gemini.",
+    };
+  } catch (err) {
+    const classified = classifyGeminiDiagnosticsError(err, [cleanKey]);
+    return {
+      status: classified.status,
+      testedAt,
+      message: classified.message,
+    };
+  }
+}
+
+export async function probeGenerationModel(
+  apiKey: string,
+  model: string,
+  deps?: AiSettingsServerDeps,
+): Promise<AiModelProbeResult> {
+  const testedAt = (deps?.now?.() ?? new Date()).toISOString();
+  const cleanKey = apiKey.trim();
+  const cleanModel = normalizeModelId(model);
+  if (!cleanKey) {
+    return {
+      status: "missing_credentials",
+      model: cleanModel,
+      testedAt,
+      message: "No Gemini API key is configured.",
+    };
+  }
+
+  const factory = deps?.createGeminiClient ?? defaultCreateGeminiClient;
+  const abortCtrl = new AbortController();
+  try {
+    const client = factory(cleanKey, "v1");
+    await withTimeout(
+      client.models.generateContent({
+        model: cleanModel,
+        contents: "Reply with OK.",
+        config: { abortSignal: abortCtrl.signal },
+      }),
+      PROBE_TIMEOUT_MS,
+      abortCtrl,
+    );
+    return {
+      status: "connected",
+      model: cleanModel,
+      testedAt,
+      message: `Generation model "${cleanModel}" responded to a live request.`,
+    };
+  } catch (err) {
+    const classified = classifyGeminiDiagnosticsError(err, [cleanKey]);
+    return {
+      status: classified.status,
+      model: cleanModel,
+      testedAt,
+      message: classified.message,
+    };
+  }
+}
+
+export async function probeTranscriptionModel(
+  apiKey: string,
+  model: string,
+  deps?: AiSettingsServerDeps,
+): Promise<AiModelProbeResult> {
+  const testedAt = (deps?.now?.() ?? new Date()).toISOString();
+  const cleanKey = apiKey.trim();
+  const cleanModel = normalizeModelId(model);
+  if (!cleanKey) {
+    return {
+      status: "missing_credentials",
+      model: cleanModel,
+      testedAt,
+      message: "No Gemini API key is configured.",
+    };
+  }
+
+  const factory = deps?.createGeminiClient ?? defaultCreateGeminiClient;
+  const abortCtrl = new AbortController();
+  try {
+    const audioClient = factory(cleanKey, "v1beta");
+    const silentWav = buildMinimalSilentWavBase64();
+    await withTimeout(
+      audioClient.interactions.create(
+        {
+          model: cleanModel,
+          store: false,
+          input: [
+            { type: "audio", data: silentWav, mime_type: "audio/wav" },
+            { type: "text", text: "Transcribe verbatim. Return empty string if silent." },
+          ],
+        },
+        { signal: abortCtrl.signal },
+      ),
+      PROBE_TIMEOUT_MS,
+      abortCtrl,
+    );
+    return {
+      status: "connected",
+      model: cleanModel,
+      testedAt,
+      message: `Transcription model "${cleanModel}" accepted a live v1beta audio probe.`,
+    };
+  } catch (err) {
+    const classified = classifyGeminiDiagnosticsError(err, [cleanKey]);
+    return {
+      status: classified.status,
+      model: cleanModel,
+      testedAt,
+      message: classified.message,
+    };
+  }
+}
+
+// ---- Admin Settings Service Operations ----
+
+export async function getAdminAiProviderSettingsView(
+  deps?: AiSettingsServerDeps,
+): Promise<AiProviderSettingsView> {
+  const persistence = getPersistenceStatus(deps);
+  const store = deps?.store ?? createDefaultStoreAdapter(deps?.encryptionSecret);
+  let record: StoredAiProviderRecord | null = null;
+  if (store.mode === "encrypted_store") {
+    try {
+      record = await store.load();
+    } catch {
+      throw new Error("persistence_unavailable:AI provider settings database is unavailable.");
+    }
+  }
+
+  const envKey = process.env["GEMINI_API_KEY"]?.trim() ?? "";
+  const hasStoredKey = Boolean(record?.encryptedApiKey);
+  const hasEnvKey = Boolean(envKey);
+
+  let credentialSource: AiCredentialSource = "none";
+  let maskedKey: string | null = null;
+  if (hasStoredKey) {
+    credentialSource = "encrypted_store";
+    maskedKey = record?.keyHint || "••••••••";
+  } else if (hasEnvKey) {
+    credentialSource = "environment_secret";
+    maskedKey = maskApiKey(envKey);
+  }
+
+  const generationModel =
+    record?.generationModel?.trim() ||
+    process.env["GEMINI_MODEL"]?.trim() ||
+    DEFAULT_GENERATION_MODEL;
+  const transcriptionModel =
+    record?.transcriptionModel?.trim() ||
+    process.env["GEMINI_TRANSCRIBE_MODEL"]?.trim() ||
+    DEFAULT_TRANSCRIPTION_MODEL;
+
+  return {
+    provider: "google_gemini",
+    scope: "global",
+    hasStoredKey,
+    hasEnvKey,
+    credentialSource,
+    maskedKey,
+    keyUpdatedAt: record?.keyUpdatedAt ?? null,
+    generationModel,
+    transcriptionModel,
+    persistence,
+    lastTest: {
+      status: record?.lastTestStatus ?? null,
+      testedAt: record?.lastTestAt ?? null,
+      message: record?.lastTestMessage ?? null,
+      generation: record?.lastGenerationTest ?? null,
+      transcription: record?.lastTranscriptionTest ?? null,
+    },
+  };
+}
+
+export async function resolveAdminCandidateApiKey(
+  suppliedApiKey: string | undefined,
+  deps?: AiSettingsServerDeps,
+): Promise<
+  | { ok: true; apiKey: string; fromStoredOrEnv: boolean }
+  | { ok: false; error: "configuration_error" | "persistence_unavailable"; message: string }
+> {
+  const trimmed = suppliedApiKey?.trim();
+  if (trimmed) {
+    return { ok: true, apiKey: trimmed, fromStoredOrEnv: false };
+  }
+  const runtime = await resolveRuntimeGeminiConfig(deps);
+  if (!runtime.ok) {
+    return runtime;
+  }
+  return { ok: true, apiKey: runtime.apiKey, fromStoredOrEnv: true };
+}
+
+export async function saveAdminAiProviderSettings(
+  input: {
+    apiKey?: string | undefined;
+    generationModel: string;
+    transcriptionModel: string;
+    verifyModelsAgainstProvider?: boolean | undefined;
+  },
+  adminUserId: string,
+  deps?: AiSettingsServerDeps,
+): Promise<
+  | { ok: true; settings: AiProviderSettingsView }
+  | { ok: false; status: 400 | 422 | 503; error: string; message: string; diagnosticStatus?: AiDiagnosticStatus }
+> {
+  const persistence = getPersistenceStatus(deps);
+  const store = deps?.store ?? createDefaultStoreAdapter(deps?.encryptionSecret);
+  if (!persistence.available || store.mode !== "encrypted_store") {
+    return {
+      ok: false,
+      status: 503,
+      error: "persistence_unavailable",
+      message: `Secure server-side persistence is not configured. Missing required server configuration: ${persistence.missingConfig.join(", ")}. Plaintext database or browser storage is disabled.`,
+    };
+  }
+
+  let existing: StoredAiProviderRecord | null;
+  try {
+    existing = await store.load();
+  } catch {
+    return {
+      ok: false,
+      status: 503,
+      error: "persistence_unavailable",
+      message: "AI provider settings database is unavailable.",
+    };
+  }
+  const encSecret = getEncryptionSecret(deps?.encryptionSecret);
+  const nowIso = (deps?.now?.() ?? new Date()).toISOString();
+
+  const incomingKey = input.apiKey?.trim();
+  let effectiveKeyForValidation = incomingKey ?? "";
+  if (!effectiveKeyForValidation && existing?.encryptedApiKey) {
+    try {
+      effectiveKeyForValidation = decryptApiKey(existing.encryptedApiKey, encSecret);
+    } catch {
+      return {
+        ok: false,
+        status: 503,
+        error: "configuration_error",
+        message:
+          "Stored encrypted API key could not be decrypted. Enter a new API key to replace it or verify AI_SETTINGS_ENCRYPTION_KEY.",
+      };
+    }
+    if (!effectiveKeyForValidation) {
+      return {
+        ok: false,
+        status: 503,
+        error: "configuration_error",
+        message: "Stored encrypted API key decrypted to an empty value.",
+      };
+    }
+  }
+  if (!effectiveKeyForValidation && !existing?.encryptedApiKey) {
+    effectiveKeyForValidation = process.env["GEMINI_API_KEY"]?.trim() ?? "";
+  }
+
+  const genModel = normalizeModelId(input.generationModel);
+  const transModel = normalizeModelId(input.transcriptionModel);
+
+  const modelsChanged =
+    genModel !== (existing?.generationModel ?? DEFAULT_GENERATION_MODEL) ||
+    transModel !== (existing?.transcriptionModel ?? DEFAULT_TRANSCRIPTION_MODEL);
+
+  // If verifying models or saving custom models with an active key, verify against live Gemini models
+  if (effectiveKeyForValidation && (input.verifyModelsAgainstProvider || modelsChanged)) {
+    const listed = await listAccessibleGeminiModels(effectiveKeyForValidation, deps);
+    if (!listed.ok) {
+      return {
+        ok: false,
+        status: listed.status === "invalid_credentials" || listed.status === "permission_denied" ? 422 : 503,
+        error: listed.status,
+        diagnosticStatus: listed.status,
+        message: listed.message,
+      };
+    }
+    const availableIds = new Set(listed.models.map((m) => m.id));
+    if (!availableIds.has(genModel)) {
+      const genProbe = await probeGenerationModel(effectiveKeyForValidation, genModel, deps);
+      if (genProbe.status !== "connected") {
+        return {
+          ok: false,
+          status: 422,
+          error: genProbe.status,
+          diagnosticStatus: genProbe.status,
+          message: `Generation model "${genModel}" is not accessible to this API key (${genProbe.message}).`,
+        };
+      }
+    }
+    if (!availableIds.has(transModel)) {
+      const transProbe = await probeTranscriptionModel(effectiveKeyForValidation, transModel, deps);
+      if (transProbe.status !== "connected") {
+        return {
+          ok: false,
+          status: 422,
+          error: transProbe.status,
+          diagnosticStatus: transProbe.status,
+          message: `Transcription model "${transModel}" is not accessible to this API key (${transProbe.message}).`,
+        };
+      }
+    }
+  }
+
+  let encryptedApiKey = existing?.encryptedApiKey ?? null;
+  let keyHint = existing?.keyHint ?? null;
+  let keyUpdatedAt = existing?.keyUpdatedAt ?? null;
+  let resetTests = false;
+
+  if (incomingKey) {
+    encryptedApiKey = encryptApiKey(incomingKey, encSecret);
+    keyHint = maskApiKey(incomingKey);
+    keyUpdatedAt = nowIso;
+    resetTests = true;
+  }
+
+  const nextRecord: StoredAiProviderRecord = {
+    encryptedApiKey,
+    keyHint,
+    keyUpdatedAt,
+    generationModel: genModel,
+    transcriptionModel: transModel,
+    lastTestStatus: resetTests ? null : (existing?.lastTestStatus ?? null),
+    lastTestAt: resetTests ? null : (existing?.lastTestAt ?? null),
+    lastTestMessage: resetTests ? null : (existing?.lastTestMessage ?? null),
+    lastGenerationTest: resetTests ? null : (existing?.lastGenerationTest ?? null),
+    lastTranscriptionTest: resetTests ? null : (existing?.lastTranscriptionTest ?? null),
+    updatedBy: adminUserId,
+    updatedAt: nowIso,
+  };
+
+  try {
+    await store.save(nextRecord);
+  } catch {
+    return {
+      ok: false,
+      status: 503,
+      error: "persistence_unavailable",
+      message: "Failed to persist AI provider settings to the database.",
+    };
+  }
+  invalidateRuntimeGeminiConfigCache();
+
+  const view = await getAdminAiProviderSettingsView(deps);
+  return { ok: true, settings: view };
+}
+
+export async function clearAdminAiProviderKey(
+  adminUserId: string,
+  deps?: AiSettingsServerDeps,
+): Promise<
+  | { ok: true; settings: AiProviderSettingsView }
+  | { ok: false; status: 503; error: string; message: string }
+> {
+  const persistence = getPersistenceStatus(deps);
+  const store = deps?.store ?? createDefaultStoreAdapter(deps?.encryptionSecret);
+  if (!persistence.available || store.mode !== "encrypted_store") {
+    return {
+      ok: false,
+      status: 503,
+      error: "persistence_unavailable",
+      message: `Secure server-side persistence is not configured. Missing: ${persistence.missingConfig.join(", ")}.`,
+    };
+  }
+
+  let existing: StoredAiProviderRecord | null;
+  try {
+    existing = await store.load();
+    const nowIso = (deps?.now?.() ?? new Date()).toISOString();
+
+    await store.save({
+      encryptedApiKey: null,
+      keyHint: null,
+      keyUpdatedAt: nowIso,
+      generationModel: existing?.generationModel ?? DEFAULT_GENERATION_MODEL,
+      transcriptionModel: existing?.transcriptionModel ?? DEFAULT_TRANSCRIPTION_MODEL,
+      lastTestStatus: null,
+      lastTestAt: null,
+      lastTestMessage: null,
+      lastGenerationTest: null,
+      lastTranscriptionTest: null,
+      updatedBy: adminUserId,
+      updatedAt: nowIso,
+    });
+  } catch {
+    return {
+      ok: false,
+      status: 503,
+      error: "persistence_unavailable",
+      message: "AI provider settings database is unavailable.",
+    };
+  }
+
+  invalidateRuntimeGeminiConfigCache();
+  const view = await getAdminAiProviderSettingsView(deps);
+  return { ok: true, settings: view };
+}
+
+export async function runAdminGeminiConnectionTest(
+  input: {
+    scope: "all" | "auth" | "generation" | "transcription";
+    apiKey?: string | undefined;
+    generationModel?: string | undefined;
+    transcriptionModel?: string | undefined;
+  },
+  adminUserId: string,
+  deps?: AiSettingsServerDeps,
+): Promise<{ test: AiConnectionTestResult; settings: AiProviderSettingsView }> {
+  const testedAt = (deps?.now?.() ?? new Date()).toISOString();
+  const candidate = await resolveAdminCandidateApiKey(input.apiKey, deps);
+  let currentView: AiProviderSettingsView;
+  try {
+    currentView = await getAdminAiProviderSettingsView(deps);
+  } catch {
+    currentView = {
+      provider: "google_gemini",
+      scope: "global",
+      hasStoredKey: false,
+      hasEnvKey: Boolean(process.env["GEMINI_API_KEY"]?.trim()),
+      credentialSource: "none",
+      maskedKey: null,
+      keyUpdatedAt: null,
+      generationModel: normalizeModelId(input.generationModel ?? DEFAULT_GENERATION_MODEL),
+      transcriptionModel: normalizeModelId(input.transcriptionModel ?? DEFAULT_TRANSCRIPTION_MODEL),
+      persistence: { available: false, mode: "unconfigured", missingConfig: ["DATABASE_UNAVAILABLE"] },
+      lastTest: { status: null, testedAt: null, message: null, generation: null, transcription: null },
+    };
+  }
+
+  if (!candidate.ok) {
+    const auth: AiAuthProbeResult = {
+      status: "provider_unavailable",
+      testedAt,
+      message: candidate.message,
+    };
+    const test: AiConnectionTestResult = {
+      ok: false,
+      overallStatus: "provider_unavailable",
+      testedAt,
+      message: candidate.message,
+      auth,
+    };
+    return { test, settings: currentView };
+  }
+
+  const { apiKey, fromStoredOrEnv } = candidate;
+  const genModel = normalizeModelId(input.generationModel ?? currentView.generationModel);
+  const transModel = normalizeModelId(input.transcriptionModel ?? currentView.transcriptionModel);
+
+  if (!apiKey) {
+    const auth: AiAuthProbeResult = {
+      status: "missing_credentials",
+      testedAt,
+      message: "No Gemini API key is configured.",
+    };
+    const test: AiConnectionTestResult = {
+      ok: false,
+      overallStatus: "missing_credentials",
+      testedAt,
+      message: auth.message,
+      auth,
+    };
+    await persistTestOutcomeIfStored(test, adminUserId, deps, fromStoredOrEnv);
+    return { test, settings: await getAdminAiProviderSettingsView(deps) };
+  }
+
+  const auth = await probeGeminiAuth(apiKey, deps);
+  let generation: AiModelProbeResult | undefined;
+  let transcription: AiModelProbeResult | undefined;
+
+  if (input.scope === "generation") {
+    generation = await probeGenerationModel(apiKey, genModel, deps);
+  } else if (input.scope === "transcription") {
+    transcription = await probeTranscriptionModel(apiKey, transModel, deps);
+  } else if (input.scope === "all") {
+    if (auth.status === "connected") {
+      generation = await probeGenerationModel(apiKey, genModel, deps);
+      transcription = await probeTranscriptionModel(apiKey, transModel, deps);
+    }
+  }
+
+  // Compute overall diagnostic status honestly: auth success NEVER implies model access.
+  let overallStatus: AiDiagnosticStatus = auth.status;
+  let message = auth.message;
+  if (input.scope === "generation" && generation) {
+    overallStatus = generation.status;
+    message = generation.message;
+  } else if (input.scope === "transcription" && transcription) {
+    overallStatus = transcription.status;
+    message = transcription.message;
+  } else if (input.scope === "all") {
+    if (auth.status !== "connected") {
+      overallStatus = auth.status;
+      message = auth.message;
+    } else if (generation && generation.status !== "connected") {
+      overallStatus = generation.status;
+      message = generation.message;
+    } else if (transcription && transcription.status !== "connected") {
+      overallStatus = transcription.status;
+      message = transcription.message;
+    } else {
+      overallStatus = "connected";
+      message = `Connected: API key, generation (${genModel}), and transcription (${transModel}) verified.`;
+    }
+  }
+
+  const test: AiConnectionTestResult = {
+    ok: overallStatus === "connected",
+    overallStatus,
+    testedAt,
+    message,
+    auth,
+    ...(generation ? { generation } : {}),
+    ...(transcription ? { transcription } : {}),
+  };
+
+  await persistTestOutcomeIfStored(test, adminUserId, deps, fromStoredOrEnv);
+  return { test, settings: await getAdminAiProviderSettingsView(deps) };
+}
+
+async function persistTestOutcomeIfStored(
+  test: AiConnectionTestResult,
+  adminUserId: string,
+  deps: AiSettingsServerDeps | undefined,
+  fromStoredOrEnv: boolean,
+): Promise<void> {
+  if (!fromStoredOrEnv) return; // Don't overwrite stored metadata when testing an unsaved candidate key
+  const store = deps?.store ?? createDefaultStoreAdapter(deps?.encryptionSecret);
+  if (store.mode !== "encrypted_store") return;
+  try {
+    const existing = await store.load();
+    await store.save({
+      encryptedApiKey: existing?.encryptedApiKey ?? null,
+      keyHint: existing?.keyHint ?? null,
+      keyUpdatedAt: existing?.keyUpdatedAt ?? null,
+      generationModel: existing?.generationModel ?? DEFAULT_GENERATION_MODEL,
+      transcriptionModel: existing?.transcriptionModel ?? DEFAULT_TRANSCRIPTION_MODEL,
+      lastTestStatus: test.overallStatus,
+      lastTestAt: test.testedAt,
+      lastTestMessage: test.message.slice(0, 480),
+      lastGenerationTest: test.generation ?? existing?.lastGenerationTest ?? null,
+      lastTranscriptionTest: test.transcription ?? existing?.lastTranscriptionTest ?? null,
+      updatedBy: adminUserId,
+      updatedAt: test.testedAt,
+    });
+  } catch {
+    // Non-fatal if saving diagnostic metadata fails
+  }
+}

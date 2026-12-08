@@ -1,0 +1,740 @@
+// Server-only direct Google Gemini API adapter using the official @google/genai SDK.
+// Prefers the Gemini Interactions API for structured responses, real-time incremental streaming,
+// text generation, and audio transcription (v1beta), and uses models.generateContent for
+// schema-less JSON-object mode (where Interactions API does not support response_mime_type).
+// Never exposes GEMINI_API_KEY to browser code and never returns fake/mock responses when unconfigured.
+import { ApiError, GoogleGenAI } from "@google/genai";
+import { resolveRuntimeGeminiConfig } from "./ai-provider-settings.server";
+
+type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+export type Msg = { role: "system" | "user" | "assistant"; content: string | Part[] };
+
+export type AiErrorCode =
+  | "rate_limited"
+  | "credits"
+  | "timeout"
+  | "cancelled"
+  | "unconfigured"
+  | "unavailable";
+
+export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
+export const DEFAULT_GEMINI_TRANSCRIBE_MODEL = "gemini-3.5-transcribe";
+
+export const GEORGIAN_HEBREW_TRANSLIT_RULES = `STRICT GEORGIAN PHONETIC TRANSLITERATION RULES FOR HEBREW:
+Whenever you write Hebrew pronunciation or transliteration for a Georgian learner, use ONLY the Georgian alphabet (მხედრული) and NEVER Latin letters.
+Follow these exact consonant mappings without exception:
+- פ and פּ = ფ (e.g. פתח -> ფათახ, ספר -> სეფერ)
+- ט = ტ (e.g. טוֹבָה -> ტოვა)
+- ק = კ (e.g. קַיִץ -> კაიც)
+- ח = ხ (e.g. חַם -> ხამ)
+- ע = ყ (or silent vowel / ყ as appropriate, e.g. עִבְרִית -> ივრით / ყივრით)
+- כ = ხ
+- כּ = ქ
+- ת = თ
+- ה = ჰ
+- ב = ვ
+- בּ = ბ
+Reference examples: "שְׁאֵלָה טוֹבָה — შეელა ტოვა", "קַיִץ — კაიც", "חַם — ხამ", "עִבְרִית — ივრით / ყივრით".`;
+
+class GeminiAdapterError extends Error {
+  readonly code: AiErrorCode;
+  readonly httpStatus: number | undefined;
+  constructor(code: AiErrorCode, message: string, httpStatus?: number) {
+    super(message);
+    this.name = "GeminiAdapterError";
+    this.code = code;
+    this.httpStatus = httpStatus;
+  }
+}
+
+export type GeminiClientLike = Pick<GoogleGenAI, "interactions" | "models">;
+
+let cachedStandardClient: { key: string; client: GoogleGenAI } | null = null;
+let cachedAudioClient: { key: string; client: GoogleGenAI } | null = null;
+let testClientOverride: ((kind: "standard" | "audio") => GeminiClientLike) | null = null;
+
+export function setGeminiClientOverrideForTests(
+  factory: ((kind: "standard" | "audio") => GeminiClientLike) | null,
+) {
+  testClientOverride = factory;
+}
+
+export function getGeminiApiKey(): string {
+  return process.env["GEMINI_API_KEY"]?.trim() ?? "";
+}
+
+export function getGeminiModel(): string {
+  return process.env["GEMINI_MODEL"]?.trim() || DEFAULT_GEMINI_MODEL;
+}
+
+export function getGeminiTranscribeModel(): string {
+  return process.env["GEMINI_TRANSCRIBE_MODEL"]?.trim() || DEFAULT_GEMINI_TRANSCRIBE_MODEL;
+}
+
+export function isGeminiConfigured(): boolean {
+  return Boolean(getGeminiApiKey());
+}
+
+/** Backwards-compatible alias for server callers checking AI readiness. */
+export function isAiGatewayConfigured(): boolean {
+  return isGeminiConfigured();
+}
+
+function getClient(
+  kind: "standard" | "audio" = "standard",
+  override?: GeminiClientLike,
+  resolvedApiKey?: string,
+): GeminiClientLike {
+  if (override) return override;
+  if (testClientOverride) return testClientOverride(kind);
+
+  const apiKey = (resolvedApiKey ?? getGeminiApiKey()).trim();
+  if (!apiKey) {
+    throw new GeminiAdapterError("unconfigured", "GEMINI_API_KEY is not configured");
+  }
+
+  if (kind === "audio") {
+    if (cachedAudioClient?.key === apiKey) return cachedAudioClient.client;
+    // Audio transcription (gemini-3.5-transcribe) requires v1beta on @google/genai >= 3.0.0.
+    const client = new GoogleGenAI({
+      apiKey,
+      apiVersion: "v1beta",
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+    });
+    cachedAudioClient = { key: apiKey, client };
+    return client;
+  }
+
+  if (cachedStandardClient?.key === apiKey) return cachedStandardClient.client;
+  const client = new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+  });
+  cachedStandardClient = { key: apiKey, client };
+  return client;
+}
+
+async function resolveRuntimeConfigOrThrow(): Promise<{
+  apiKey: string;
+  generationModel: string;
+  transcriptionModel: string;
+}> {
+  const runtime = await resolveRuntimeGeminiConfig();
+  if (!runtime.ok) {
+    throw new GeminiAdapterError("unconfigured", runtime.message);
+  }
+  return runtime;
+}
+
+export function classifyAiError(e: unknown): AiErrorCode {
+  if (e instanceof GeminiAdapterError) {
+    return e.code;
+  }
+
+  if (e instanceof Error) {
+    if (e.name === "AbortError" || e.message === "cancelled") {
+      return "cancelled";
+    }
+    if (
+      e.name === "TimeoutError" ||
+      e.name === "RequestTimeoutError" ||
+      e.message === "timeout"
+    ) {
+      return "timeout";
+    }
+  }
+
+  const obj = e && typeof e === "object" ? (e as Record<string, unknown>) : null;
+  const status =
+    e instanceof ApiError
+      ? e.status
+      : typeof obj?.["status"] === "number"
+        ? obj["status"]
+        : typeof obj?.["statusCode"] === "number"
+          ? obj["statusCode"]
+          : typeof obj?.["httpStatus"] === "number"
+            ? obj["httpStatus"]
+            : undefined;
+  const code = typeof obj?.["code"] === "string" ? obj["code"] : "";
+  const message =
+    e instanceof Error
+      ? e.message
+      : typeof obj?.["message"] === "string"
+        ? obj["message"]
+        : "";
+  const bodyStr =
+    typeof obj?.["body"] === "string"
+      ? obj["body"]
+      : obj?.["error"] && typeof obj["error"] === "object"
+        ? JSON.stringify(obj["error"])
+        : "";
+  const combined = `${message}\n${bodyStr}`;
+
+  if (
+    code === "unconfigured" ||
+    code === "missing_credentials" ||
+    code === "UNAUTHENTICATED" ||
+    code === "PERMISSION_DENIED" ||
+    code === "API_KEY_INVALID" ||
+    status === 401 ||
+    status === 403 ||
+    /API_KEY_INVALID|API key not valid|PERMISSION_DENIED|UNAUTHENTICATED/i.test(combined)
+  ) {
+    console.error("Gemini authentication/configuration failure", status ?? code);
+    return "unconfigured";
+  }
+
+  if (
+    status === 429 ||
+    code === "rate_limited" ||
+    code === "RESOURCE_EXHAUSTED" ||
+    /RESOURCE_EXHAUSTED|rate.?limit/i.test(combined)
+  ) {
+    console.error("Gemini rate limit/quota reached", status ?? code);
+    return "rate_limited";
+  }
+
+  if (status === 402 || code === "payment_required") {
+    return "credits";
+  }
+
+  if (
+    status === 408 ||
+    status === 504 ||
+    code === "DEADLINE_EXCEEDED" ||
+    /DEADLINE_EXCEEDED|timed?\s*out/i.test(combined)
+  ) {
+    return "timeout";
+  }
+
+  if (status === 499 || /aborted|cancelled/i.test(code)) {
+    return "cancelled";
+  }
+
+  console.error("Gemini API error", status ?? code ?? (e instanceof Error ? e.name : "unknown"));
+  return "unavailable";
+}
+
+function isTransientRetryable(code: AiErrorCode, e: unknown): boolean {
+  if (code !== "unavailable") return false;
+  if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+    return false;
+  }
+  const status =
+    e && typeof e === "object" && typeof (e as { status?: unknown }).status === "number"
+      ? (e as { status: number }).status
+      : undefined;
+  if (status !== undefined && status >= 400 && status < 500) {
+    return false;
+  }
+  return true;
+}
+
+async function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    throw new GeminiAdapterError("cancelled", "cancelled");
+  }
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new GeminiAdapterError("cancelled", "cancelled"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function parseDataImageUrl(
+  url: string,
+): { data: string; mimeType: string } | null {
+  const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(url.trim());
+  if (!m) return null;
+  return { mimeType: m[1]!, data: m[2]!.replace(/\s+/g, "") };
+}
+
+function extractTextFromInteraction(interaction: {
+  output_text?: string | undefined;
+  steps?:
+    | Array<{
+        type?: string | undefined;
+        content?: Array<{ type?: string | undefined; text?: string | undefined }> | undefined;
+      }>
+    | undefined;
+}): string {
+  if (Array.isArray(interaction.steps) && interaction.steps.length > 0) {
+    let combined = "";
+    for (const step of interaction.steps) {
+      if (step?.type === "model_output" && Array.isArray(step.content)) {
+        for (const item of step.content) {
+          if (item?.type === "text" && typeof item.text === "string") {
+            combined += item.text;
+          }
+        }
+      }
+    }
+    if (combined) return combined;
+  }
+  return typeof interaction.output_text === "string" ? interaction.output_text : "";
+}
+
+function buildRequestOptions(opts?: { signal?: AbortSignal; timeoutMs?: number }) {
+  const reqOpts: Record<string, unknown> = {};
+  if (opts?.signal) reqOpts["signal"] = opts.signal;
+  if (opts?.timeoutMs) reqOpts["timeout_ms"] = opts.timeoutMs;
+  return Object.keys(reqOpts).length > 0 ? reqOpts : undefined;
+}
+
+function partsToInteractionContent(content: string | Part[]) {
+  if (typeof content === "string") {
+    return [{ type: "text" as const, text: content }];
+  }
+  const out: Array<
+    | { type: "text"; text: string }
+    | { type: "image"; data: string; mime_type: string }
+  > = [];
+  for (const part of content) {
+    if (part.type === "text") {
+      out.push({ type: "text", text: part.text });
+    } else if (part.type === "image_url") {
+      const parsed = parseDataImageUrl(part.image_url.url);
+      if (parsed) {
+        out.push({ type: "image", data: parsed.data, mime_type: parsed.mimeType });
+      }
+    }
+  }
+  return out;
+}
+
+function partsToModelContentParts(content: string | Part[]) {
+  if (typeof content === "string") {
+    return [{ text: content }];
+  }
+  const out: Array<
+    | { text: string }
+    | { inlineData: { mimeType: string; data: string } }
+  > = [];
+  for (const part of content) {
+    if (part.type === "text") {
+      out.push({ text: part.text });
+    } else if (part.type === "image_url") {
+      const parsed = parseDataImageUrl(part.image_url.url);
+      if (parsed) {
+        out.push({ inlineData: { mimeType: parsed.mimeType, data: parsed.data } });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Plain-text or multimodal generation using the official Google GenAI SDK.
+ * Uses Gemini Interactions API for text/chat and models.generateContent for schema-less
+ * JSON-object mode (where Interactions API requires an explicit response_format schema).
+ */
+export async function runGemini(
+  messages: Msg[],
+  json = false,
+  opts?: { signal?: AbortSignal; timeoutMs?: number; client?: GeminiClientLike },
+): Promise<{ text: string; error: string | null }> {
+  try {
+    const runtime = opts?.client ? null : await resolveRuntimeConfigOrThrow();
+    const client = getClient("standard", opts?.client, runtime?.apiKey);
+    const model = runtime?.generationModel || getGeminiModel();
+
+    const systemParts: string[] = [];
+    const turns: Exclude<Msg, { role: "system" }>[] = [];
+    for (const msg of messages) {
+      if (msg.role === "system") {
+        if (typeof msg.content === "string" && msg.content.trim()) {
+          systemParts.push(msg.content.trim());
+        }
+      } else {
+        turns.push(msg as Exclude<Msg, { role: "system" }>);
+      }
+    }
+    const systemInstruction = systemParts.join("\n\n") || undefined;
+
+    if (json) {
+      const contents = turns.map((m) => ({
+        role: m.role === "assistant" ? ("model" as const) : ("user" as const),
+        parts: partsToModelContentParts(m.content),
+      }));
+      const response = await client.models.generateContent({
+        model,
+        contents,
+        config: {
+          ...(systemInstruction ? { systemInstruction } : {}),
+          responseMimeType: "application/json",
+          ...(opts?.signal ? { abortSignal: opts.signal } : {}),
+        },
+      });
+      return { text: response.text ?? "", error: null };
+    }
+
+    const input =
+      turns.length === 1 && turns[0]!.role === "user"
+        ? typeof turns[0]!.content === "string"
+          ? turns[0]!.content
+          : partsToInteractionContent(turns[0]!.content)
+        : turns.map((m) => ({
+            type: m.role === "assistant" ? ("model_output" as const) : ("user_input" as const),
+            content: partsToInteractionContent(m.content),
+          }));
+
+    const interaction = await client.interactions.create(
+      {
+        model,
+        ...(systemInstruction ? { system_instruction: systemInstruction } : {}),
+        input,
+        store: false,
+      },
+      buildRequestOptions(opts) as never,
+    );
+
+    return { text: extractTextFromInteraction(interaction), error: null };
+  } catch (e) {
+    return { text: "", error: classifyAiError(e) };
+  }
+}
+
+/** Direct plain-text response helper via Gemini Interactions API. */
+export async function runText(
+  instructions: string,
+  input: string,
+  opts?: { signal?: AbortSignal; timeoutMs?: number; client?: GeminiClientLike },
+): Promise<{ text: string; error: AiErrorCode | null }> {
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const runtime = opts?.client ? null : await resolveRuntimeConfigOrThrow();
+      const client = getClient("standard", opts?.client, runtime?.apiKey);
+      const interaction = await client.interactions.create(
+        {
+          model: runtime?.generationModel || getGeminiModel(),
+          system_instruction: instructions,
+          input,
+          store: false,
+        },
+        buildRequestOptions(opts) as never,
+      );
+      return { text: extractTextFromInteraction(interaction), error: null };
+    } catch (e) {
+      const code = classifyAiError(e);
+      if (attempt < maxAttempts && isTransientRetryable(code, e) && !opts?.signal?.aborted) {
+        try {
+          await sleepWithAbort(250 * attempt, opts?.signal);
+          continue;
+        } catch (abortErr) {
+          return { text: "", error: classifyAiError(abortErr) };
+        }
+      }
+      return { text: "", error: code };
+    }
+  }
+  return { text: "", error: "unavailable" };
+}
+
+/**
+ * Structured JSON answer via Gemini Interactions API (`response_format` JSON Schema).
+ * Never fabricates responses when GEMINI_API_KEY is missing or the API errors.
+ */
+export async function runStructured<T>(
+  _name: string,
+  schema: Record<string, unknown>,
+  instructions: string,
+  input: string,
+  opts?: { signal?: AbortSignal; timeoutMs?: number; client?: GeminiClientLike },
+): Promise<{ data: T | null; error: AiErrorCode | null }> {
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const runtime = opts?.client ? null : await resolveRuntimeConfigOrThrow();
+      const client = getClient("standard", opts?.client, runtime?.apiKey);
+      const interaction = await client.interactions.create(
+        {
+          model: runtime?.generationModel || getGeminiModel(),
+          system_instruction: instructions,
+          input,
+          response_format: schema,
+          store: false,
+        },
+        buildRequestOptions(opts) as never,
+      );
+      const text = extractTextFromInteraction(interaction);
+      const data = parseJson<T>(text);
+      return data ? { data, error: null } : { data: null, error: "unavailable" };
+    } catch (e) {
+      const code = classifyAiError(e);
+      if (attempt < maxAttempts && isTransientRetryable(code, e) && !opts?.signal?.aborted) {
+        try {
+          await sleepWithAbort(250 * attempt, opts?.signal);
+          continue;
+        } catch (abortErr) {
+          return { data: null, error: classifyAiError(abortErr) };
+        }
+      }
+      return { data: null, error: code };
+    }
+  }
+  return { data: null, error: "unavailable" };
+}
+
+/**
+ * Genuine incremental Gemini Interactions API stream (`stream: true`),
+ * yielding raw text deltas directly as Google's SSE stream emits them.
+ */
+export async function* streamStructuredDeltas(
+  _name: string,
+  schema: Record<string, unknown>,
+  instructions: string,
+  input: string,
+  opts?: { signal?: AbortSignal; timeoutMs?: number; client?: GeminiClientLike },
+): AsyncGenerator<string, void, void> {
+  const runtime = opts?.client ? null : await resolveRuntimeConfigOrThrow();
+  const client = getClient("standard", opts?.client, runtime?.apiKey);
+  const stream = await client.interactions.create(
+    {
+      model: runtime?.generationModel || getGeminiModel(),
+      system_instruction: instructions,
+      input,
+      response_format: schema,
+      store: false,
+      stream: true,
+    },
+    buildRequestOptions(opts) as never,
+  );
+
+  let yieldedAnyText = false;
+  for await (const event of stream) {
+    if (opts?.signal?.aborted) {
+      throw new GeminiAdapterError("cancelled", "cancelled");
+    }
+    if (event.event_type === "step.delta") {
+      const delta = event.delta as { type?: string; text?: string };
+      if (delta?.type === "text" && typeof delta.text === "string" && delta.text.length > 0) {
+        yieldedAnyText = true;
+        yield delta.text;
+      }
+    } else if (event.event_type === "error") {
+      const errObj = (event as { error?: { code?: string; message?: string } }).error;
+      const msg = errObj?.message || errObj?.code || "Gemini stream error";
+      const mapped = classifyAiError({ code: errObj?.code, message: msg });
+      throw new GeminiAdapterError(mapped, msg);
+    } else if (event.event_type === "interaction.completed" && !yieldedAnyText) {
+      const interaction = (event as { interaction?: Parameters<typeof extractTextFromInteraction>[0] })
+        .interaction;
+      if (interaction) {
+        const fallbackText = extractTextFromInteraction(interaction);
+        if (fallbackText) {
+          yieldedAnyText = true;
+          yield fallbackText;
+        }
+      }
+    }
+  }
+}
+
+function normalizeAudioMime(mime: string): string {
+  const base = mime.split(";")[0]?.trim().toLowerCase() ?? "audio/webm";
+  if (base === "audio/mp4" || base === "audio/x-m4a") return "audio/m4a";
+  if (base === "audio/wave" || base === "audio/x-wav") return "audio/wav";
+  return base;
+}
+
+/**
+ * Direct Gemini audio transcription using the Interactions API on v1beta (`gemini-3.5-transcribe`).
+ * Never generates or fabricates transcripts when speech is absent or credentials are missing.
+ */
+export async function transcribeAudioAi(
+  base64: string,
+  mime: string,
+  language?: string,
+  opts?: { signal?: AbortSignal; timeoutMs?: number; client?: GeminiClientLike },
+): Promise<{ transcript: string; error: AiErrorCode | null }> {
+  try {
+    const runtime = opts?.client ? null : await resolveRuntimeConfigOrThrow();
+    const audioClient = getClient("audio", opts?.client, runtime?.apiKey);
+    const langHint =
+      language === "he"
+        ? "Hebrew"
+        : language === "ka"
+          ? "Georgian"
+          : language === "en"
+            ? "English"
+            : "";
+    const prompt = langHint
+      ? `Transcribe this ${langHint} audio verbatim. Return ONLY the spoken words in ${langHint} without timestamps, labels, or commentary. If there is no intelligible speech, return an empty string.`
+      : "Transcribe this audio verbatim. Return ONLY the spoken words without timestamps, labels, or commentary. If there is no intelligible speech, return an empty string.";
+
+    const interaction = await audioClient.interactions.create(
+      {
+        model: runtime?.transcriptionModel || getGeminiTranscribeModel(),
+        store: false,
+        input: [
+          {
+            type: "audio",
+            data: base64,
+            mime_type: normalizeAudioMime(mime),
+          },
+          {
+            type: "text",
+            text: prompt,
+          },
+        ],
+      },
+      buildRequestOptions(opts) as never,
+    );
+
+    const transcript = extractTextFromInteraction(interaction).trim();
+    return { transcript, error: null };
+  } catch (e) {
+    return { transcript: "", error: classifyAiError(e) };
+  }
+}
+
+/**
+ * Safely extracts and decodes a top-level string property from a streaming partial JSON object.
+ * Never leaks JSON syntax, keys, or incomplete escape / surrogate sequences.
+ */
+export function extractStreamingJsonStringField(
+  rawJsonPrefix: string,
+  fieldName: string,
+): { value: string; closed: boolean } {
+  const len = rawJsonPrefix.length;
+  let i = 0;
+  let depth = 0;
+
+  const decodeStringAt = (startAfterQuote: number): { value: string; endIndex: number; closed: boolean } => {
+    let out = "";
+    let k = startAfterQuote;
+    while (k < len) {
+      const ch = rawJsonPrefix[k]!;
+      if (ch === '"') {
+        return { value: out, endIndex: k + 1, closed: true };
+      }
+      if (ch === "\\") {
+        if (k + 1 >= len) {
+          return { value: out, endIndex: len, closed: false };
+        }
+        const esc = rawJsonPrefix[k + 1]!;
+        switch (esc) {
+          case '"':
+            out += '"';
+            k += 2;
+            break;
+          case "\\":
+            out += "\\";
+            k += 2;
+            break;
+          case "/":
+            out += "/";
+            k += 2;
+            break;
+          case "b":
+            out += "\b";
+            k += 2;
+            break;
+          case "f":
+            out += "\f";
+            k += 2;
+            break;
+          case "n":
+            out += "\n";
+            k += 2;
+            break;
+          case "r":
+            out += "\r";
+            k += 2;
+            break;
+          case "t":
+            out += "\t";
+            k += 2;
+            break;
+          case "u": {
+            if (k + 5 >= len) {
+              return { value: out, endIndex: len, closed: false };
+            }
+            const hex = rawJsonPrefix.slice(k + 2, k + 6);
+            if (!/^[0-9a-fA-F]{4}$/.test(hex)) {
+              k += 2;
+              break;
+            }
+            const code = parseInt(hex, 16);
+            // Hold unpaired high surrogate until low surrogate arrives in subsequent chunk
+            if (code >= 0xd800 && code <= 0xdbff) {
+              if (k + 11 < len && rawJsonPrefix[k + 6] === "\\" && rawJsonPrefix[k + 7] === "u") {
+                const lowHex = rawJsonPrefix.slice(k + 8, k + 12);
+                if (/^[0-9a-fA-F]{4}$/.test(lowHex)) {
+                  const lowCode = parseInt(lowHex, 16);
+                  out += String.fromCharCode(code, lowCode);
+                  k += 12;
+                  break;
+                }
+              }
+              return { value: out, endIndex: len, closed: false };
+            }
+            out += String.fromCharCode(code);
+            k += 6;
+            break;
+          }
+          default:
+            out += esc;
+            k += 2;
+            break;
+        }
+        continue;
+      }
+      out += ch;
+      k += 1;
+    }
+    return { value: out, endIndex: len, closed: false };
+  };
+
+  while (i < len) {
+    const ch = rawJsonPrefix[i]!;
+    if (ch === "{" || ch === "[") {
+      depth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === "}" || ch === "]") {
+      depth = Math.max(0, depth - 1);
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      const token = decodeStringAt(i + 1);
+      if (!token.closed) {
+        return { value: "", closed: false };
+      }
+      let j = token.endIndex;
+      while (j < len && /\s/.test(rawJsonPrefix[j]!)) j += 1;
+      if (depth === 1 && token.value === fieldName && rawJsonPrefix[j] === ":") {
+        j += 1;
+        while (j < len && /\s/.test(rawJsonPrefix[j]!)) j += 1;
+        if (j >= len) return { value: "", closed: false };
+        if (rawJsonPrefix[j] === '"') {
+          const val = decodeStringAt(j + 1);
+          return { value: val.value, closed: val.closed };
+        }
+        return { value: "", closed: true };
+      }
+      i = token.endIndex;
+      continue;
+    }
+    i += 1;
+  }
+
+  return { value: "", closed: false };
+}
+
+export function parseJson<T>(t: string): T | null {
+  try {
+    return JSON.parse(t.replace(/^\s*```json\s*|```\s*$/g, "")) as T;
+  } catch {
+    return null;
+  }
+}

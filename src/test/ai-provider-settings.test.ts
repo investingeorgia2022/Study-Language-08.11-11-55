@@ -1,0 +1,692 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { ApiError } from "@google/genai";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  DEFAULT_GENERATION_MODEL,
+  DEFAULT_TRANSCRIPTION_MODEL,
+} from "@/lib/ai-provider-settings";
+import {
+  classifyGeminiDiagnosticsError,
+  decryptApiKey,
+  encryptApiKey,
+  invalidateRuntimeGeminiConfigCache,
+  maskApiKey,
+  redactSensitiveText,
+  resolveRuntimeGeminiConfig,
+  setAiProviderStoreOverrideForTests,
+  type AiProviderStoreAdapter,
+  type AiSettingsServerDeps,
+  type GeminiProbeClient,
+  type StoredAiProviderRecord,
+} from "@/lib/ai-provider-settings.server";
+import {
+  runText,
+  setGeminiClientOverrideForTests,
+  streamStructuredDeltas,
+  transcribeAudioAi,
+  type GeminiClientLike,
+} from "@/lib/ai.server";
+import { handleAiProviderModelsPost } from "@/routes/api/ai-provider-settings/models";
+import {
+  handleAiProviderSettingsDelete,
+  handleAiProviderSettingsGet,
+  handleAiProviderSettingsSave,
+} from "@/routes/api/ai-provider-settings/index";
+import { handleAiProviderTestPost } from "@/routes/api/ai-provider-settings/test";
+import { handleTutorStreamPost } from "@/routes/api/tutor-stream";
+import { resetTutorQuotaForTests } from "@/lib/tutor.server";
+
+const TEST_ENC_SECRET = "test-encryption-secret-at-least-32-chars!!";
+const ADMIN_TOKEN = "header.eyJzdWIiOiJhZG1pbi0xIn0.sig";
+const USER_TOKEN = "header.eyJzdWIiOiJ1c2VyLTIifQ.sig";
+
+function createInMemoryEncryptedStore(initial: StoredAiProviderRecord | null = null): {
+  adapter: AiProviderStoreAdapter;
+  getRawRecord: () => StoredAiProviderRecord | null;
+} {
+  let row = initial;
+  return {
+    adapter: {
+      mode: "encrypted_store",
+      missingConfig: () => [],
+      load: async () => (row ? structuredClone(row) : null),
+      save: async (record) => {
+        row = structuredClone(record);
+      },
+    },
+    getRawRecord: () => row,
+  };
+}
+
+function makeVerifier(role: "admin" | "non_admin" | "invalid"): NonNullable<AiSettingsServerDeps["verifyUser"]> {
+  return async (token) => {
+    if (role === "invalid" || (token !== ADMIN_TOKEN && token !== USER_TOKEN)) {
+      return { ok: false, status: 401, error: "unauthorized", message: "Invalid session." };
+    }
+    if (token === ADMIN_TOKEN && role === "admin") {
+      return {
+        ok: true,
+        user: {
+          id: "admin-1",
+          email: "admin@linguavision.app",
+          emailConfirmed: true,
+          appMetadata: { role: "admin" },
+        },
+      };
+    }
+    return {
+      ok: true,
+      user: {
+        id: "user-2",
+        email: "learner@linguavision.app",
+        emailConfirmed: true,
+        // Even if someone attempted to put role in user_metadata, appMetadata stays non-admin
+        appMetadata: { role: "learner" },
+      },
+    };
+  };
+}
+
+describe("AI Provider Settings Security, Storage, Diagnostics & Integration", () => {
+  afterEach(() => {
+    setAiProviderStoreOverrideForTests(null);
+    setGeminiClientOverrideForTests(null);
+    invalidateRuntimeGeminiConfigCache();
+    resetTutorQuotaForTests();
+  });
+
+  it("enforces authenticated administrator-only access on all endpoints (401 & 403)", async () => {
+    const { adapter } = createInMemoryEncryptedStore();
+    const deps: AiSettingsServerDeps = {
+      store: adapter,
+      encryptionSecret: TEST_ENC_SECRET,
+      verifyUser: makeVerifier("non_admin"),
+      checkAdminTable: async () => false,
+    };
+
+    // 1) Missing Authorization header -> 401
+    for (const res of await Promise.all([
+      handleAiProviderSettingsGet(new Request("http://localhost:3000/api/ai-provider-settings"), deps),
+      handleAiProviderSettingsSave(
+        new Request("http://localhost:3000/api/ai-provider-settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            apiKey: "AIzaTestKey1234567890",
+            generationModel: DEFAULT_GENERATION_MODEL,
+            transcriptionModel: DEFAULT_TRANSCRIPTION_MODEL,
+          }),
+        }),
+        deps,
+      ),
+      handleAiProviderSettingsDelete(
+        new Request("http://localhost:3000/api/ai-provider-settings", { method: "DELETE" }),
+        deps,
+      ),
+      handleAiProviderModelsPost(
+        new Request("http://localhost:3000/api/ai-provider-settings/models", { method: "POST" }),
+        deps,
+      ),
+      handleAiProviderTestPost(
+        new Request("http://localhost:3000/api/ai-provider-settings/test", { method: "POST" }),
+        deps,
+      ),
+    ])) {
+      expect(res.status).toBe(401);
+      expect(res.headers.get("Cache-Control")).toContain("no-store");
+    }
+
+    // 2) Authenticated non-admin -> 403 on every endpoint
+    const userHeaders = { Authorization: `Bearer ${USER_TOKEN}`, "Content-Type": "application/json" };
+    for (const res of await Promise.all([
+      handleAiProviderSettingsGet(
+        new Request("http://localhost:3000/api/ai-provider-settings", { headers: userHeaders }),
+        deps,
+      ),
+      handleAiProviderSettingsSave(
+        new Request("http://localhost:3000/api/ai-provider-settings", {
+          method: "PUT",
+          headers: userHeaders,
+          body: JSON.stringify({
+            apiKey: "AIzaTestKey1234567890",
+            generationModel: DEFAULT_GENERATION_MODEL,
+            transcriptionModel: DEFAULT_TRANSCRIPTION_MODEL,
+          }),
+        }),
+        deps,
+      ),
+      handleAiProviderSettingsDelete(
+        new Request("http://localhost:3000/api/ai-provider-settings", {
+          method: "DELETE",
+          headers: userHeaders,
+        }),
+        deps,
+      ),
+      handleAiProviderModelsPost(
+        new Request("http://localhost:3000/api/ai-provider-settings/models", {
+          method: "POST",
+          headers: userHeaders,
+        }),
+        deps,
+      ),
+      handleAiProviderTestPost(
+        new Request("http://localhost:3000/api/ai-provider-settings/test", {
+          method: "POST",
+          headers: userHeaders,
+        }),
+        deps,
+      ),
+    ])) {
+      expect(res.status).toBe(403);
+      const body = (await res.json()) as { error?: string };
+      expect(body.error).toBe("forbidden");
+    }
+  });
+
+  it("encrypts API keys with AES-256-GCM, refuses plaintext fallback when persistence is unavailable, and never leaks full keys", async () => {
+    const rawKey = "AIzaSySecretKey_ABCDEF1234567890";
+    const encrypted = encryptApiKey(rawKey, TEST_ENC_SECRET);
+    expect(encrypted.startsWith("v1:")).toBe(true);
+    expect(encrypted).not.toContain(rawKey);
+    expect(decryptApiKey(encrypted, TEST_ENC_SECRET)).toBe(rawKey);
+    expect(() => decryptApiKey(encrypted, "wrong-encryption-secret-32-chars!!")).toThrow();
+    expect(maskApiKey(rawKey)).toBe("AIza••••7890");
+    expect(redactSensitiveText(`Failed with key ${rawKey} and Bearer tok_abc`, [rawKey])).not.toContain(rawKey);
+
+    // Refuses to save if encrypted persistence is unavailable (never falls back to plaintext DB)
+    const unconfiguredStore: AiProviderStoreAdapter = {
+      mode: "unconfigured",
+      missingConfig: () => ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "AI_SETTINGS_ENCRYPTION_KEY"],
+      load: async () => null,
+      save: async () => {
+        throw new Error("should not be called");
+      },
+    };
+    const unconfRes = await handleAiProviderSettingsSave(
+      new Request("http://localhost:3000/api/ai-provider-settings", {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${ADMIN_TOKEN}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          apiKey: rawKey,
+          generationModel: DEFAULT_GENERATION_MODEL,
+          transcriptionModel: DEFAULT_TRANSCRIPTION_MODEL,
+        }),
+      }),
+      {
+        store: unconfiguredStore,
+        verifyUser: makeVerifier("admin"),
+      },
+    );
+    expect(unconfRes.status).toBe(503);
+    const unconfJson = (await unconfRes.json()) as { error?: string; message?: string };
+    expect(unconfJson.error).toBe("persistence_unavailable");
+    expect(unconfJson.message).toContain("AI_SETTINGS_ENCRYPTION_KEY");
+  });
+
+  it("supports saving, replacing, masking, and deleting keys without returning full secrets in API responses or frontend source", async () => {
+    const { adapter, getRawRecord } = createInMemoryEncryptedStore();
+    const key1 = "AIzaFirstSecretKey_111122223333";
+    const key2 = "AIzaSecondSecretKey_999988887777";
+
+    const mockClient: GeminiProbeClient = {
+      models: {
+        list: async () => ({
+          page: [
+            { name: "models/gemini-4-hydrogen", supportedActions: ["generateContent"] },
+            { name: "models/gemini-3.5-transcribe", supportedActions: ["generateContent"] },
+          ],
+        }),
+        generateContent: async () => ({ text: "OK" }),
+      },
+      interactions: {
+        create: async () => ({ output_text: "" }),
+      },
+    };
+
+    const deps: AiSettingsServerDeps = {
+      store: adapter,
+      encryptionSecret: TEST_ENC_SECRET,
+      verifyUser: makeVerifier("admin"),
+      createGeminiClient: () => mockClient,
+    };
+
+    // Save initial key
+    const save1 = await handleAiProviderSettingsSave(
+      new Request("http://localhost:3000/api/ai-provider-settings", {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          apiKey: key1,
+          generationModel: DEFAULT_GENERATION_MODEL,
+          transcriptionModel: DEFAULT_TRANSCRIPTION_MODEL,
+        }),
+      }),
+      deps,
+    );
+    expect(save1.status).toBe(200);
+    const save1Text = await save1.text();
+    expect(save1Text).not.toContain(key1);
+    const save1Body = JSON.parse(save1Text) as { settings: { maskedKey: string; hasStoredKey: boolean } };
+    expect(save1Body.settings.hasStoredKey).toBe(true);
+    expect(save1Body.settings.maskedKey).toBe("AIza••••3333");
+    expect(getRawRecord()?.encryptedApiKey?.startsWith("v1:")).toBe(true);
+    expect(getRawRecord()?.encryptedApiKey).not.toContain(key1);
+
+    // Replace key
+    const save2 = await handleAiProviderSettingsSave(
+      new Request("http://localhost:3000/api/ai-provider-settings", {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          apiKey: key2,
+          generationModel: DEFAULT_GENERATION_MODEL,
+          transcriptionModel: DEFAULT_TRANSCRIPTION_MODEL,
+        }),
+      }),
+      deps,
+    );
+    expect(save2.status).toBe(200);
+    const save2Text = await save2.text();
+    expect(save2Text).not.toContain(key2);
+    expect(save2Text).not.toContain(key1);
+    const save2Body = JSON.parse(save2Text) as { settings: { maskedKey: string } };
+    expect(save2Body.settings.maskedKey).toBe("AIza••••7777");
+
+    // GET never exposes full key
+    const getRes = await handleAiProviderSettingsGet(
+      new Request("http://localhost:3000/api/ai-provider-settings", {
+        headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
+      }),
+      deps,
+    );
+    const getText = await getRes.text();
+    expect(getText).not.toContain(key2);
+    expect(getText).toContain("AIza••••7777");
+
+    // Delete key
+    const delRes = await handleAiProviderSettingsDelete(
+      new Request("http://localhost:3000/api/ai-provider-settings", {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
+      }),
+      deps,
+    );
+    expect(delRes.status).toBe(200);
+    const delBody = (await delRes.json()) as { settings: { hasStoredKey: boolean } };
+    expect(delBody.settings.hasStoredKey).toBe(false);
+    expect(getRawRecord()?.encryptedApiKey).toBeNull();
+
+    // Ensure frontend Settings UI files never reference server secrets or browser key storage
+    const cardSrc = readFileSync(resolve(process.cwd(), "src/components/lv/AiProviderSettingsCard.tsx"), "utf8");
+    const settingsSrc = readFileSync(resolve(process.cwd(), "src/routes/settings.tsx"), "utf8");
+    for (const forbidden of ["@google/genai", "GEMINI_API_KEY", "AI_SETTINGS_ENCRYPTION_KEY", "SUPABASE_SERVICE_ROLE_KEY", "localStorage.setItem", "sessionStorage.setItem"]) {
+      expect(cardSrc).not.toContain(forbidden);
+    }
+    expect(settingsSrc).not.toContain("GEMINI_API_KEY");
+  });
+
+  it("tests auth, generation model, and transcription model independently and maps all 8 diagnostic statuses accurately", async () => {
+    expect(classifyGeminiDiagnosticsError(new ApiError({ message: "API_KEY_INVALID", status: 400 })).status).toBe("invalid_credentials");
+    expect(classifyGeminiDiagnosticsError(new ApiError({ message: "PERMISSION_DENIED", status: 403 })).status).toBe("permission_denied");
+    expect(classifyGeminiDiagnosticsError(new ApiError({ message: "Model not found", status: 404 })).status).toBe("model_not_found");
+    expect(classifyGeminiDiagnosticsError(new ApiError({ message: "RESOURCE_EXHAUSTED", status: 429 })).status).toBe("rate_limited");
+    expect(classifyGeminiDiagnosticsError(new ApiError({ message: "DEADLINE_EXCEEDED", status: 504 })).status).toBe("timeout");
+    expect(classifyGeminiDiagnosticsError(new ApiError({ message: "Internal error", status: 503 })).status).toBe("provider_unavailable");
+
+    const { adapter } = createInMemoryEncryptedStore({
+      encryptedApiKey: encryptApiKey("AIzaValidAuthOnlyKey_123456789", TEST_ENC_SECRET),
+      keyHint: "AIza••••6789",
+      keyUpdatedAt: "2026-12-08T00:00:00.000Z",
+      generationModel: DEFAULT_GENERATION_MODEL,
+      transcriptionModel: DEFAULT_TRANSCRIPTION_MODEL,
+      lastTestStatus: null,
+      lastTestAt: null,
+      lastTestMessage: null,
+      lastGenerationTest: null,
+      lastTranscriptionTest: null,
+      updatedBy: "admin-1",
+      updatedAt: "2026-12-08T00:00:00.000Z",
+    });
+
+    // Auth succeeds, generation model succeeds, transcription model returns 404 NOT_FOUND
+    const partialModelClient = (_key: string, apiVersion: "v1" | "v1beta"): GeminiProbeClient => ({
+      models: {
+        list: async () => ({
+          page: [{ name: "models/gemini-4-hydrogen", supportedActions: ["generateContent"] }],
+        }),
+        generateContent: async () => ({ text: "OK" }),
+      },
+      interactions: {
+        create: async () => {
+          if (apiVersion === "v1beta") {
+            throw new ApiError({ message: "models/gemini-3.5-transcribe is not found", status: 404 });
+          }
+          return { output_text: "" };
+        },
+      },
+    });
+
+    const res = await handleAiProviderTestPost(
+      new Request("http://localhost:3000/api/ai-provider-settings/test", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: "all" }),
+      }),
+      {
+        store: adapter,
+        encryptionSecret: TEST_ENC_SECRET,
+        verifyUser: makeVerifier("admin"),
+        createGeminiClient: partialModelClient,
+      },
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      ok: boolean;
+      test: {
+        overallStatus: string;
+        testedAt: string;
+        auth: { status: string };
+        generation: { status: string };
+        transcription: { status: string };
+      };
+    };
+    expect(body.ok).toBe(false);
+    expect(body.test.auth.status).toBe("connected");
+    expect(body.test.generation.status).toBe("connected");
+    expect(body.test.transcription.status).toBe("model_not_found");
+    expect(body.test.overallStatus).toBe("model_not_found");
+    expect(body.test.testedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    // Live model discovery endpoint returns only models actually returned by Gemini
+    const modelsRes = await handleAiProviderModelsPost(
+      new Request("http://localhost:3000/api/ai-provider-settings/models", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }),
+      {
+        store: adapter,
+        encryptionSecret: TEST_ENC_SECRET,
+        verifyUser: makeVerifier("admin"),
+        createGeminiClient: partialModelClient,
+      },
+    );
+    expect(modelsRes.status).toBe(200);
+    const modelsJson = (await modelsRes.json()) as { ok: boolean; models: { id: string }[] };
+    expect(modelsJson.ok).toBe(true);
+    expect(modelsJson.models.map((m) => m.id)).toEqual(["gemini-4-hydrogen"]);
+  });
+
+  it("propagates replaced encrypted key and models to Tutor streaming and audio transcription without editing code or env", async () => {
+    const newKey = "AIzaReplacedRuntimeKey_ABCDEF1234";
+    const { adapter } = createInMemoryEncryptedStore();
+    setAiProviderStoreOverrideForTests(adapter);
+
+    const prevEnc = process.env["AI_SETTINGS_ENCRYPTION_KEY"];
+    process.env["AI_SETTINGS_ENCRYPTION_KEY"] = TEST_ENC_SECRET;
+
+    try {
+      const saveRes = await handleAiProviderSettingsSave(
+        new Request("http://localhost:3000/api/ai-provider-settings", {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            apiKey: newKey,
+            generationModel: "gemini-4-neon",
+            transcriptionModel: "gemini-3.5-transcribe",
+          }),
+        }),
+        {
+          store: adapter,
+          encryptionSecret: TEST_ENC_SECRET,
+          verifyUser: makeVerifier("admin"),
+          createGeminiClient: () => ({
+            models: {
+              list: async () => ({
+                page: [
+                  { name: "models/gemini-4-neon", supportedActions: ["generateContent"] },
+                  { name: "models/gemini-3.5-transcribe", supportedActions: ["generateContent"] },
+                ],
+              }),
+              generateContent: async () => ({ text: "OK" }),
+            },
+            interactions: { create: async () => ({ output_text: "" }) },
+          }),
+        },
+      );
+      expect(saveRes.status).toBe(200);
+
+      const resolved = await resolveRuntimeGeminiConfig();
+      expect(resolved.ok).toBe(true);
+      if (resolved.ok) {
+        expect(resolved.apiKey).toBe(newKey);
+        expect(resolved.generationModel).toBe("gemini-4-neon");
+        expect(resolved.transcriptionModel).toBe("gemini-3.5-transcribe");
+        expect(resolved.source).toBe("encrypted_store");
+      }
+
+      // Verify Tutor streaming & transcription callers receive the updated model
+      const seenModels: string[] = [];
+      const mockStreamClient: GeminiClientLike = {
+        interactions: {
+          create: (async (params: Record<string, unknown>) => {
+            seenModels.push(String(params["model"] ?? ""));
+            if (params["stream"]) {
+              const payload = JSON.stringify({
+                reply: "שלום!",
+                nativeGloss: "Hello!",
+                corrections: [],
+                selfCorrectionPrompt: "",
+                tip: "",
+                vocabSuggestions: [],
+              });
+              async function* gen() {
+                yield { event_type: "step.delta", delta: { type: "text", text: payload } };
+                yield { event_type: "interaction.completed", interaction: { output_text: payload } };
+              }
+              return gen();
+            }
+            return { output_text: "שלום" };
+          }) as unknown as GeminiClientLike["interactions"]["create"],
+        } as GeminiClientLike["interactions"],
+        models: {} as GeminiClientLike["models"],
+      };
+      setGeminiClientOverrideForTests(() => mockStreamClient);
+
+      const streamReq = new Request("http://localhost:3000/api/tutor-stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          profileId: "parent",
+          idempotencyKey: "after_key_replace_1",
+          learning: "he",
+          native: "en",
+          level: "A1",
+          mode: "free_conversation",
+          messages: [{ role: "user", content: "שלום" }],
+        }),
+      });
+      const streamRes = await handleTutorStreamPost(streamReq);
+      const sseText = await streamRes.text();
+      expect(sseText).toContain("event: done");
+
+      const transRes = await transcribeAudioAi(
+        Buffer.from("RIFFDATA12345678").toString("base64"),
+        "audio/wav",
+        "he",
+      );
+      expect(transRes).toEqual({ transcript: "שלום", error: null });
+      expect(seenModels).toContain("gemini-4-neon");
+      expect(seenModels).toContain("gemini-3.5-transcribe");
+
+      // Verify streamStructuredDeltas uses the runtime model directly
+      const chunks: string[] = [];
+      for await (const c of streamStructuredDeltas("t", { type: "object" }, "sys", "hi")) {
+        chunks.push(c);
+      }
+      expect(chunks.length).toBeGreaterThan(0);
+    } finally {
+      if (prevEnc === undefined) delete process.env["AI_SETTINGS_ENCRYPTION_KEY"];
+      else process.env["AI_SETTINGS_ENCRYPTION_KEY"] = prevEnc;
+    }
+  });
+
+  it("enforces fail-closed credential fallback security and invalidates cache on replace/delete", async () => {
+    const prevEnvKey = process.env["GEMINI_API_KEY"];
+    const prevEnc = process.env["AI_SETTINGS_ENCRYPTION_KEY"];
+    const fallbackEnvKey = "AIzaEnvFallbackKey_000011112222";
+    const dbKey1 = "AIzaDatabaseKeyOne_333344445555";
+    const dbKey2 = "AIzaDatabaseKeyTwo_666677778888";
+
+    process.env["GEMINI_API_KEY"] = fallbackEnvKey;
+    process.env["AI_SETTINGS_ENCRYPTION_KEY"] = TEST_ENC_SECRET;
+
+    try {
+      const { adapter } = createInMemoryEncryptedStore();
+      setAiProviderStoreOverrideForTests(adapter);
+
+      // 1. No DB credential stored -> environment fallback is allowed
+      const noDbCred = await resolveRuntimeGeminiConfig();
+      expect(noDbCred).toMatchObject({
+        ok: true,
+        apiKey: fallbackEnvKey,
+        source: "environment_secret",
+      });
+
+      // 2. Valid encrypted DB credential -> DB credential takes priority over env
+      const deps: AiSettingsServerDeps = {
+        store: adapter,
+        encryptionSecret: TEST_ENC_SECRET,
+        verifyUser: makeVerifier("admin"),
+        createGeminiClient: () => ({
+          models: {
+            list: async () => ({
+              page: [
+                { name: "models/gemini-4-hydrogen", supportedActions: ["generateContent"] },
+                { name: "models/gemini-3.5-transcribe", supportedActions: ["generateContent"] },
+              ],
+            }),
+            generateContent: async () => ({ text: "OK" }),
+          },
+          interactions: { create: async () => ({ output_text: "" }) },
+        }),
+      };
+
+      await handleAiProviderSettingsSave(
+        new Request("http://localhost:3000/api/ai-provider-settings", {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            apiKey: dbKey1,
+            generationModel: DEFAULT_GENERATION_MODEL,
+            transcriptionModel: DEFAULT_TRANSCRIPTION_MODEL,
+          }),
+        }),
+        deps,
+      );
+
+      const dbFirst = await resolveRuntimeGeminiConfig();
+      expect(dbFirst).toMatchObject({
+        ok: true,
+        apiKey: dbKey1,
+        source: "encrypted_store",
+      });
+
+      // 3. Key replacement invalidates runtime cache immediately
+      await handleAiProviderSettingsSave(
+        new Request("http://localhost:3000/api/ai-provider-settings", {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            apiKey: dbKey2,
+            generationModel: DEFAULT_GENERATION_MODEL,
+            transcriptionModel: DEFAULT_TRANSCRIPTION_MODEL,
+          }),
+        }),
+        deps,
+      );
+      const afterReplace = await resolveRuntimeGeminiConfig();
+      expect(afterReplace).toMatchObject({
+        ok: true,
+        apiKey: dbKey2,
+        source: "encrypted_store",
+      });
+
+      // 4. Encrypted DB credential exists, but decryption fails -> configuration_error, NO silent env fallback
+      process.env["AI_SETTINGS_ENCRYPTION_KEY"] = "wrong-encryption-secret-32-chars!!";
+      invalidateRuntimeGeminiConfigCache();
+      const decryptFail = await resolveRuntimeGeminiConfig();
+      expect(decryptFail.ok).toBe(false);
+      if (!decryptFail.ok) {
+        expect(decryptFail.error).toBe("configuration_error");
+      }
+      // Verify runtime AI caller fails closed with "unconfigured" instead of using GEMINI_API_KEY
+      const aiFail = await runText("sys", "hello");
+      expect(aiFail).toEqual({ text: "", error: "unconfigured" });
+
+      // Restore correct encryption secret, then verify key deletion invalidates cache & allows env fallback again
+      process.env["AI_SETTINGS_ENCRYPTION_KEY"] = TEST_ENC_SECRET;
+      await resolveRuntimeGeminiConfig(); // warm cache with dbKey2
+      await handleAiProviderSettingsDelete(
+        new Request("http://localhost:3000/api/ai-provider-settings", {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
+        }),
+        deps,
+      );
+      const afterDelete = await resolveRuntimeGeminiConfig();
+      expect(afterDelete).toMatchObject({
+        ok: true,
+        apiKey: fallbackEnvKey,
+        source: "environment_secret",
+      });
+
+      // 5. Database is unavailable -> explicit persistence_unavailable error, NO silent env fallback
+      const brokenStore: AiProviderStoreAdapter = {
+        mode: "encrypted_store",
+        missingConfig: () => [],
+        load: async () => {
+          throw new Error("connection refused");
+        },
+        save: async () => {
+          throw new Error("connection refused");
+        },
+      };
+      setAiProviderStoreOverrideForTests(brokenStore);
+      const dbDown = await resolveRuntimeGeminiConfig();
+      expect(dbDown.ok).toBe(false);
+      if (!dbDown.ok) {
+        expect(dbDown.error).toBe("persistence_unavailable");
+      }
+      const getWhenDown = await handleAiProviderSettingsGet(
+        new Request("http://localhost:3000/api/ai-provider-settings", {
+          headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
+        }),
+        { store: brokenStore, encryptionSecret: TEST_ENC_SECRET, verifyUser: makeVerifier("admin") },
+      );
+      expect(getWhenDown.status).toBe(503);
+      expect(((await getWhenDown.json()) as { error?: string }).error).toBe("persistence_unavailable");
+    } finally {
+      if (prevEnvKey === undefined) delete process.env["GEMINI_API_KEY"];
+      else process.env["GEMINI_API_KEY"] = prevEnvKey;
+      if (prevEnc === undefined) delete process.env["AI_SETTINGS_ENCRYPTION_KEY"];
+      else process.env["AI_SETTINGS_ENCRYPTION_KEY"] = prevEnc;
+    }
+  });
+
+  it("enforces strict RLS on ai_provider_settings and read-only self-check on app_admins in migration 0008", () => {
+    const sql = readFileSync(
+      resolve(process.cwd(), "drizzle/migrations/0008_ai_provider_settings.sql"),
+      "utf8",
+    );
+    expect(sql).toContain("ALTER TABLE public.ai_provider_settings ENABLE ROW LEVEL SECURITY");
+    expect(sql).toContain("REVOKE ALL ON public.ai_provider_settings FROM PUBLIC, anon, authenticated");
+    expect(sql).toContain("GRANT ALL ON public.ai_provider_settings TO service_role");
+    expect(sql).toContain("ALTER TABLE public.app_admins ENABLE ROW LEVEL SECURITY");
+    expect(sql).toContain("GRANT SELECT ON public.app_admins TO authenticated");
+  });
+});
