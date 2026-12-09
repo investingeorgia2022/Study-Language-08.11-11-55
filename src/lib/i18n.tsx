@@ -1,6 +1,7 @@
 // Interface language (Georgian, English, Hebrew). Georgian strings are the keys:
 // t("ტექსტი") returns the string in the chosen language, or the Georgian one when no translation exists.
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { syncInterfaceLangPreference } from "./courses";
 import { EN } from "./i18n-en";
 import { HE } from "./i18n-he";
 
@@ -39,6 +40,7 @@ export function LangProvider({ initial, children }: { initial: UiLang; children:
       document.cookie = `${LANG_COOKIE}=${l}; path=/; max-age=31536000; SameSite=None; Secure`;
       document.documentElement.lang = l;
       document.documentElement.dir = l === "he" ? "rtl" : "ltr";
+      syncInterfaceLangPreference(l);
       set(l);
     },
   }), [lang]);

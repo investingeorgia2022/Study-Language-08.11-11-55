@@ -1561,6 +1561,77 @@ export type Database = {
         }
         Relationships: []
       }
+      learning_courses: {
+        Row: {
+          id: string
+          owner_id: string
+          profile_id: string
+          learning_lang: string
+          explanation_lang: string
+          status: string
+          origin: string
+          created_at: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          owner_id: string
+          profile_id?: string
+          learning_lang: string
+          explanation_lang: string
+          status?: string
+          origin?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          owner_id?: string
+          profile_id?: string
+          learning_lang?: string
+          explanation_lang?: string
+          status?: string
+          origin?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      user_preferences: {
+        Row: {
+          owner_id: string
+          interface_lang: string
+          default_explanation_lang: string
+          active_course_id: string | null
+          onboarding_completed: boolean
+          migration_version: number
+          created_at: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          owner_id: string
+          interface_lang?: string
+          default_explanation_lang?: string
+          active_course_id?: string | null
+          onboarding_completed?: boolean
+          migration_version?: number
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          owner_id?: string
+          interface_lang?: string
+          default_explanation_lang?: string
+          active_course_id?: string | null
+          onboarding_completed?: boolean
+          migration_version?: number
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never

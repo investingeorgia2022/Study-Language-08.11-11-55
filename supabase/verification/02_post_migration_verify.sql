@@ -1,7 +1,7 @@
 -- Read-only post-migration verification audit for the fresh LinguaVision Supabase project.
 -- Performs zero mutations. Run after applying supabase/migrations/20260101000000..20260101001200.
 
--- 1. Confirm all 34 expected tables exist in public and have RLS enabled
+-- 1. Confirm all 36 expected tables exist in public and have RLS enabled
 SELECT expected.table_name,
        (c.oid IS NOT NULL) AS table_exists,
        COALESCE(c.relrowsecurity, false) AS rls_enabled
@@ -40,7 +40,9 @@ FROM (
     ('passport_evidence_snapshots'),
     ('passport_appeals'),
     ('passport_share_links'),
-    ('passport_share_access_logs')
+    ('passport_share_access_logs'),
+    ('user_preferences'),
+    ('learning_courses')
 ) AS expected(table_name)
 LEFT JOIN pg_namespace n ON n.nspname = 'public'
 LEFT JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = expected.table_name AND c.relkind = 'r'

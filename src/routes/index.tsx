@@ -3,6 +3,8 @@ import { createFileRoute, Link, ClientOnly } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
 import { ArrowRight, AudioLines, BarChart3, BookOpen, BookOpenText, Brain, CheckCircle2, Clock, Dumbbell, Eye, Flame, Library, ShieldCheck, Sparkles, Trophy, UserRound, WifiOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CourseOnboardingBanner } from "@/components/lv/CourseOnboardingBanner";
+import { CourseSwitch } from "@/components/lv/CourseSwitch";
 import { today, useActiveProfile } from "@/lib/profiles";
 import { dailyGoals, level, streak, useProgress } from "@/lib/progress";
 import { loadHistory, useSettings } from "@/lib/settings";
@@ -136,6 +138,7 @@ function DashboardCommandCenter() {
 
   return (
     <div className="space-y-5">
+      <CourseOnboardingBanner />
       {/* Command Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl luxury-card px-4 py-3.5 sm:px-5 sm:py-4">
         <div className="min-w-0">
@@ -145,8 +148,9 @@ function DashboardCommandCenter() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <CourseSwitch />
           <span className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-border bg-secondary px-3 py-1.5 text-xs font-medium text-muted-foreground">
-            <span>עברית / EN →</span>
+            <span>{t("ახსნა")}:</span>
             <span className="text-primary font-semibold">{TARGET_LABEL[settings.target]}</span>
           </span>
           <Button asChild size="sm" variant="outline" className="min-h-10 rounded-xl px-3 sm:min-h-9">

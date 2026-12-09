@@ -19,6 +19,17 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { SiteHeader } from "../components/lv/SiteHeader";
 import { BottomNav } from "../components/lv/BottomNav";
 import { startAuth } from "../lib/auth";
+import {
+  getCourses,
+  getPreferences,
+  mergeCloudCoursesAndPrefs,
+  migrateLegacyCoursesIfNeeded,
+} from "../lib/courses";
+import {
+  loadCloudCourseState,
+  syncMigratedCoursesToCloud,
+} from "../lib/courses.functions";
+import { supabase } from "@/integrations/supabase/client";
 import { Toaster } from "../components/ui/sonner";
 
 function NotFoundComponent() {
@@ -143,11 +154,47 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient, uiLang } = Route.useRouteContext();
   const router = useRouter();
-  useEffect(() => startAuth((event) => {
-    void router.invalidate();
-    if (event === "SIGNED_OUT") queryClient.clear();
-    else void queryClient.invalidateQueries();
-  }), [router, queryClient]);
+  useEffect(() => {
+    migrateLegacyCoursesIfNeeded();
+    const syncCloud = async () => {
+      try {
+        const { data } = await supabase.auth.getUser();
+        if (!data.user) return;
+        const localCourses = getCourses();
+        const localPrefs = getPreferences();
+        if (localCourses.length > 0) {
+          await syncMigratedCoursesToCloud({
+            data: {
+              courses: localCourses.map((c) => ({
+                id: c.id,
+                profileId: c.profileId,
+                learningLang: c.learningLang,
+                explanationLang: c.explanationLang,
+                status: c.status,
+                origin: c.origin,
+              })),
+              interfaceLang: localPrefs.interfaceLang,
+              defaultExplanationLang: localPrefs.defaultExplanationLang,
+            },
+          });
+        }
+        const remote = await loadCloudCourseState();
+        mergeCloudCoursesAndPrefs(remote);
+      } catch {
+        /* local-first fallback remains active when offline or unconfigured */
+      }
+    };
+    void syncCloud();
+
+    return startAuth((event) => {
+      void router.invalidate();
+      if (event === "SIGNED_OUT") queryClient.clear();
+      else {
+        void queryClient.invalidateQueries();
+        if (event === "SIGNED_IN") void syncCloud();
+      }
+    });
+  }, [router, queryClient]);
 
   return (
     <QueryClientProvider client={queryClient}>

@@ -15,10 +15,12 @@ import { useActiveProfile } from "@/lib/profiles";
 import { clearAllPassportData, getPassportAppeals, getPassportSettings, getPassportSnapshots } from "@/lib/passport";
 import { deleteCloudPassportData } from "@/lib/passport.functions";
 import { setSettings, useSettings, type Settings } from "@/lib/settings";
+import { clearCoursesAndPrefsLocal, getCourses, getPreferences } from "@/lib/courses";
 import { clearUnavailable } from "@/lib/translation-service";
 import { clearAllTutorData, getTutorMemories, getTutorPrefs, getTutorSessions } from "@/lib/tutor";
 import { deleteCloudTutorData } from "@/lib/tutor.functions";
 import { getVocab } from "@/lib/vocab";
+import { CoursesPreferencesSection } from "@/components/lv/CoursesPreferencesSection";
 import { PalettePicker } from "@/components/lv/PalettePicker";
 
 export const Route = createFileRoute("/settings")({
@@ -54,6 +56,8 @@ function SettingsPage() {
     const payload = {
       exportedAt: new Date().toISOString(),
       settings: s,
+      preferences: getPreferences(),
+      courses: getCourses(),
       vocabulary: getVocab(),
       intelligence: {
         preferences: getIntelligencePrefs(profile.id),
@@ -100,6 +104,7 @@ function SettingsPage() {
     clearAllIntelligence();
     clearAllTutorData();
     clearAllPassportData();
+    clearCoursesAndPrefsLocal();
     toast.success(t("მონაცემები წაიშალა"));
     window.location.reload();
   };
@@ -115,6 +120,10 @@ function SettingsPage() {
     <main className="mx-auto max-w-3xl px-4 py-8 lg:px-8">
       <h1 className="font-display text-4xl font-bold tracking-tight">{t("პარამეტრები")}</h1>
       <p className="mt-2 text-muted-foreground">{t("ყველა მონაცემი ამჟამად ინახება მხოლოდ ამ მოწყობილობაზე.")}</p>
+
+      <ClientOnly fallback={<div className="mt-7 h-56 rounded-3xl luxury-card opacity-60" />}>
+        <CoursesPreferencesSection />
+      </ClientOnly>
 
       <section className="mt-7">
         <h2 className="mb-3 font-display text-xl font-semibold text-foreground">{t("კონფიდენციალურობა და AI")}</h2>

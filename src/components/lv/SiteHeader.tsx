@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowLeftRight, BookMarked, BookOpen, Brain, Dumbbell, FileCheck2, GraduationCap, Home, Library, MapPin, MonitorSmartphone, MoreHorizontal, ScanText, ScrollText, Settings2, Sparkles, Users } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useT } from "@/lib/i18n";
+import { CourseSwitch } from "./CourseSwitch";
 import { LangSwitch } from "./LangSwitch";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -95,9 +96,12 @@ export function SiteHeader() {
           </div>
         </nav>
 
-        <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-3">
-          <LangSwitch />
-          <ThemeToggle />
+        <div className="flex items-center justify-between gap-1.5 border-t border-border px-3 py-3">
+          <CourseSwitch />
+          <div className="flex items-center gap-1">
+            <LangSwitch />
+            <ThemeToggle />
+          </div>
         </div>
       </aside>
 
@@ -145,6 +149,7 @@ export function SiteHeader() {
               </DropdownMenuContent>
             </DropdownMenu>
 
+            <CourseSwitch compact />
             <LangSwitch />
             <ThemeToggle />
           </nav>
