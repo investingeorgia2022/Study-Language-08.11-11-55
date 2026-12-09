@@ -155,7 +155,11 @@ export async function resolveServerAuthAndBucket(
       return { ok: false, error: "unauthorized" };
     }
 
-    const supabaseUrl = process.env["SUPABASE_URL"]?.trim();
+    const supabaseUrl = process.env["SUPABASE_URL"]
+      ?.trim()
+      .replace(/\/+$/, "")
+      .replace(/\/rest\/v1$/i, "")
+      .replace(/\/+$/, "");
     const supabasePublishableKey = process.env["SUPABASE_PUBLISHABLE_KEY"]?.trim();
 
     if (supabaseUrl && supabasePublishableKey) {

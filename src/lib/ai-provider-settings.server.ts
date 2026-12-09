@@ -422,7 +422,11 @@ async function verifySupabaseBearerUser(token: string): Promise<
   | { ok: true; user: VerifiedAuthUser }
   | { ok: false; status: 401 | 503; error: "unauthorized" | "auth_unconfigured"; message: string }
 > {
-  const supabaseUrl = process.env["SUPABASE_URL"]?.trim();
+  const supabaseUrl = process.env["SUPABASE_URL"]
+    ?.trim()
+    .replace(/\/+$/, "")
+    .replace(/\/rest\/v1$/i, "")
+    .replace(/\/+$/, "");
   const supabaseKey =
     process.env["SUPABASE_SERVICE_ROLE_KEY"]?.trim() ||
     process.env["SUPABASE_PUBLISHABLE_KEY"]?.trim();
@@ -437,7 +441,23 @@ async function verifySupabaseBearerUser(token: string): Promise<
   }
 
   try {
+    const isNewKey = supabaseKey.startsWith("sb_publishable_") || supabaseKey.startsWith("sb_secret_");
     const supabase = createClient(supabaseUrl, supabaseKey, {
+      global: {
+        fetch: (input, init) => {
+          const headers = new Headers(
+            typeof Request !== "undefined" && input instanceof Request ? input.headers : undefined,
+          );
+          if (init?.headers) {
+            new Headers(init.headers).forEach((v, k) => headers.set(k, v));
+          }
+          if (isNewKey && headers.get("Authorization") === `Bearer ${supabaseKey}`) {
+            headers.delete("Authorization");
+          }
+          headers.set("apikey", supabaseKey);
+          return fetch(input, { ...init, headers });
+        },
+      },
       auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
     });
     const { data, error } = await supabase.auth.getUser(token);

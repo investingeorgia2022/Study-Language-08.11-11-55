@@ -13,7 +13,16 @@ const set = (n: S) => { state = n; subs.forEach((f) => f()); };
 export function startAuth(onChange: (event: string) => void): () => void {
   if (started) return () => {};
   started = true;
-  void supabase.auth.getUser().then(({ data }) => set({ ready: true, user: data.user ?? null }));
+  let active = true;
+  let settledByEvent = false;
+  void supabase.auth
+    .getUser()
+    .then(({ data }) => {
+      if (active && !settledByEvent) set({ ready: true, user: data.user ?? null });
+    })
+    .catch(() => {
+      if (active && !settledByEvent) set({ ready: true, user: null });
+    });
   const { data } = supabase.auth.onAuthStateChange((event, session) => {
     if (
       event !== "SIGNED_IN" &&
@@ -24,10 +33,15 @@ export function startAuth(onChange: (event: string) => void): () => void {
     ) {
       return;
     }
+    settledByEvent = true;
     set({ ready: true, user: session?.user ?? null });
     onChange(event);
   });
-  return () => { data.subscription.unsubscribe(); started = false; };
+  return () => {
+    active = false;
+    data.subscription.unsubscribe();
+    started = false;
+  };
 }
 export function useAuth(): S {
   return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => state, () => SERVER);

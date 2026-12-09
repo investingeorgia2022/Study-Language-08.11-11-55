@@ -56,7 +56,7 @@ function AuthPage() {
   const t = useT();
   const { redirect } = Route.useSearch();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { ready, user } = useAuth();
   const [mode, setMode] = useState<"in" | "up">("in");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -78,15 +78,25 @@ function AuthPage() {
   }, [t]);
 
   useEffect(() => {
+    if (!ready || user) return;
+    const clean = new URL(window.location.href);
+    if (!clean.searchParams.has("code")) return;
+    toast.error(t("ბმული არასწორია ან ვადაგასულია. მოითხოვე ახალი შესვლის გვერდიდან."));
+    ["code", "flow_id"].forEach((k) => clean.searchParams.delete(k));
+    window.history.replaceState(window.history.state, "", clean.toString());
+  }, [ready, user, t]);
+
+  useEffect(() => {
     if (redirect) sessionStorage.setItem("lv.authNext", redirect);
     if (user) { const next = safePath(sessionStorage.getItem("lv.authNext") ?? redirect); sessionStorage.removeItem("lv.authNext"); void navigate({ to: next, replace: true }); }
   }, [user, redirect, navigate]);
 
   const submit = async () => {
+    const cleanEmail = email.trim();
     setBusy(true);
     const r = mode === "in"
-      ? await supabase.auth.signInWithPassword({ email, password })
-      : await supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin + "/auth" } });
+      ? await supabase.auth.signInWithPassword({ email: cleanEmail, password })
+      : await supabase.auth.signUp({ email: cleanEmail, password, options: { emailRedirectTo: window.location.origin + "/auth" } });
     setBusy(false);
     if (r.error) { toast.error(t("ვერ მოხერხდა: {m}", { m: r.error.message })); return; }
     if (mode === "up" && !r.data.session) setSent(true);

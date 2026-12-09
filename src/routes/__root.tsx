@@ -145,7 +145,8 @@ function RootComponent() {
   const router = useRouter();
   useEffect(() => startAuth((event) => {
     void router.invalidate();
-    if (event !== "SIGNED_OUT") void queryClient.invalidateQueries();
+    if (event === "SIGNED_OUT") queryClient.clear();
+    else void queryClient.invalidateQueries();
   }), [router, queryClient]);
 
   return (
