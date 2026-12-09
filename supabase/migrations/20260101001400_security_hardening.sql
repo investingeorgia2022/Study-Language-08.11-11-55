@@ -38,19 +38,82 @@ GRANT UPDATE (
   accepts_unsolicited
 ) ON public.exchange_profiles TO authenticated;
 
--- Enforce bidirectional is_minor immutability for authenticated/anon sessions.
+-- Enforce bidirectional is_minor immutability for authenticated, anon, and
+-- untrusted sessions (fail closed on malformed or conflicting JWT claims).
 CREATE OR REPLACE FUNCTION public.exchange_minor_lock() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+DECLARE
+  v_claims_raw text;
+  v_claim_role text;
+  v_claims_json json;
+  v_claims jsonb;
+  v_role_count integer;
+  v_json_role text;
+  v_effective_role text;
 BEGIN
-  IF NEW.is_minor IS DISTINCT FROM OLD.is_minor THEN
-    IF current_user IN ('authenticated', 'anon')
-       OR COALESCE(current_setting('request.jwt.claim.role', true), '') IN ('authenticated', 'anon') THEN
+  IF NEW.is_minor IS NOT DISTINCT FROM OLD.is_minor THEN
+    RETURN NEW;
+  END IF;
+
+  -- Only explicitly allowlisted database roles may proceed to JWT claim validation.
+  IF current_user NOT IN ('service_role', 'postgres', 'supabase_admin') THEN
+    RAISE EXCEPTION 'is_minor_immutable';
+  END IF;
+
+  v_claims_raw := current_setting('request.jwt.claims', true);
+  IF v_claims_raw IS NOT NULL AND btrim(v_claims_raw) = '' THEN
+    v_claims_raw := NULL;
+  END IF;
+
+  v_claim_role := current_setting('request.jwt.claim.role', true);
+  IF v_claim_role IS NOT NULL AND btrim(v_claim_role) = '' THEN
+    v_claim_role := NULL;
+  END IF;
+
+  IF v_claims_raw IS NOT NULL THEN
+    BEGIN
+      v_claims_json := v_claims_raw::json;
+      v_claims := v_claims_raw::jsonb;
+    EXCEPTION WHEN OTHERS THEN
+      RAISE EXCEPTION 'is_minor_immutable';
+    END;
+
+    IF jsonb_typeof(v_claims) <> 'object' THEN
       RAISE EXCEPTION 'is_minor_immutable';
     END IF;
-    IF OLD.is_minor AND NOT NEW.is_minor THEN
-      NEW.is_minor := true;
+
+    SELECT count(*) INTO v_role_count
+    FROM json_each(v_claims_json)
+    WHERE key = 'role';
+
+    IF v_role_count <> 1 THEN
+      RAISE EXCEPTION 'is_minor_immutable';
     END IF;
+
+    IF jsonb_typeof(v_claims -> 'role') <> 'string' THEN
+      RAISE EXCEPTION 'is_minor_immutable';
+    END IF;
+
+    v_json_role := v_claims ->> 'role';
+    IF v_json_role IS NULL OR btrim(v_json_role) = '' THEN
+      RAISE EXCEPTION 'is_minor_immutable';
+    END IF;
+
+    IF v_claim_role IS NOT NULL AND v_claim_role <> v_json_role THEN
+      RAISE EXCEPTION 'is_minor_immutable';
+    END IF;
+
+    v_effective_role := v_json_role;
+  ELSE
+    v_effective_role := v_claim_role;
   END IF;
+
+  -- Reject any active JWT role claim other than an unambiguous 'service_role'
+  -- (blocks 'authenticated', 'anon', or any unexpected role even under SECURITY DEFINER).
+  IF v_effective_role IS NOT NULL AND v_effective_role <> 'service_role' THEN
+    RAISE EXCEPTION 'is_minor_immutable';
+  END IF;
+
   RETURN NEW;
 END $$;
 

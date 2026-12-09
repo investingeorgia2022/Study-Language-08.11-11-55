@@ -731,6 +731,142 @@ const PRIVATE_SPECS: Record<string, PrivateMissionSpec> = {
       },
     ],
   },
+  tbilisi_bakery: {
+    missionId: "tbilisi_bakery",
+    steps: [
+      {
+        stepId: "bakery_read_board",
+        kind: "reading_check",
+        correctChoiceId: "kb2",
+        minScoreByTier: { supported: 70, standard: 80, independent: 90 },
+        hints: [
+          {
+            ka: "ხაჭაპური (8 ლარი) + ყავა (5 ლარი) = 13 ლარი, ხოლო უშაქროდ მომზადება უფასოა.",
+            en: "Khachapuri (8 GEL) + Coffee (5 GEL) = 13 GEL, and sugar-free preparation is free.",
+            he: "חצ׳פורי (8 לארי) + קפה (5 לארי) = 13 לארי, והכנה ללא סוכר בחינם.",
+          },
+        ],
+        partnerReplies: {
+          passDefault: "სწორია! სულ 13 ლარი გამოდის.",
+          retryNudge: {
+            ka: "შეკრიბე იმერული ხაჭაპური (8 ლარი) და ყავა (5 ლარი).",
+            en: "Add Imeruli khachapuri (8 GEL) and coffee (5 GEL).",
+            he: "חברו חצ׳פורי (8) וקפה (5).",
+          },
+        },
+        skillDimension: "reading",
+        mode: "reading",
+      },
+      {
+        stepId: "bakery_place_order",
+        kind: "dialogue_turn",
+        minScoreByTier: { supported: 60, standard: 70, independent: 80 },
+        criteria: [
+          {
+            id: "ka_polite",
+            label: { ka: "თავაზიანი მიმართვა (თუ შეიძლება / გთხოვთ / დილა მშვიდობისა / მადლობა)", en: "Polite Georgian opener (თუ შეიძლება / გთხოვთ / მადლობა)", he: "פנייה מנומסת בגיאורגית (თუ შეიძლება / გთხოვთ / მადლობა)" },
+            patterns: [/(თუ შეიძლება|გთხოვთ|გთხოვ|დილა მშვიდობისა|გამარჯობა|მადლობა|მომეცით|ინებეთ)/],
+            required: true,
+          },
+          {
+            id: "ka_items",
+            label: { ka: "კერძის ან სასმელის დასახელება (პური / ხაჭაპური / ყავა / ჩაი)", en: "Order bakery or drink item", he: "ציון מאפה או שתייה" },
+            patterns: [/(პურ|ხაჭაპურ|ყავა|ჩაი|უშაქრო)/],
+            required: true,
+          },
+          {
+            id: "ka_price",
+            label: { ka: "ფასის კითხვა (რა ღირს / ფასი / სულ)", en: "Ask price (რა ღირს)", he: "שאלת מחיר (რა ღირს)" },
+            patterns: [/(რა ღირს|ფასი|სულ|რამდენი)/],
+            required: false,
+          },
+        ],
+        hints: [
+          {
+            ka: "დაიწყე სიტყვებით „თუ შეიძლება…“, დაამატე პური/ხაჭაპური და ყავა, და იკითხე „რა ღირს?“.",
+            en: "Try: 'თუ შეიძლება, ერთი ხაჭაპური და ყავა მომეცით. რა ღირს?'",
+            he: "נסו: 'თუ შეიძლება, ერთი ხაჭაპური და ყავა მომეცით. რა ღირს?'",
+          },
+        ],
+        partnerReplies: {
+          passDefault: "ინებეთ! ცხელი ხაჭაპური და ყავა უკვე მზად არის, სულ 13 ლარია.",
+          retryNudge: {
+            ka: "გამოიყენე „თუ შეიძლება“ ან „გთხოვთ“ და დაასახელე პური, ხაჭაპური ან ყავა.",
+            en: "Include a polite Georgian phrase ('თუ შეიძლება' / 'გთხოვთ') and name an item (პური, ხაჭაპური, ყავა).",
+            he: "כללו ביטוי נימוס ('თუ შეიძლება' / 'გთხოვთ') ושם פריט.",
+          },
+        },
+        naturalExamples: ["დილა მშვიდობისა! თუ შეიძლება, ერთი ხაჭაპური და უშაქრო ყავა მომეცით. რა ღირს სულ?"],
+        skillDimension: "pragmatic",
+        mode: "conversation",
+      },
+    ],
+  },
+  tbilisi_transit: {
+    missionId: "tbilisi_transit",
+    steps: [
+      {
+        stepId: "tbilisi_transit_notice",
+        kind: "reading_check",
+        correctChoiceId: "kt1",
+        minScoreByTier: { supported: 70, standard: 80, independent: 90 },
+        hints: [
+          {
+            ka: "ტექსტში წერია: „თავისუფლების მოედანთან“ და „3 წუთი ფეხით“.",
+            en: "Look at the two sentences: stops at თავისუფლების მოედანთან and 3 minutes on foot (ფეხით) to Rustaveli.",
+            he: "בדקו בהודעה: თავისუფლების მოედანთან ו-3 წუთი ფეხით.",
+          },
+        ],
+        partnerReplies: {
+          passDefault: "ზუსტად ასეა! თავისუფლების მოედნიდან 3 წუთის სავალზეა.",
+          retryNudge: {
+            ka: "შეამოწმე გაჩერების სახელი და „ფეხით“ მისვლის დრო.",
+            en: "Check the stop name and the walking time ('ფეხით').",
+            he: "בדקו את שם התחנה וזמן ההליכה ('ფეხით').",
+          },
+        },
+        skillDimension: "reading",
+        mode: "reading",
+      },
+      {
+        stepId: "tbilisi_transit_ask",
+        kind: "dialogue_turn",
+        minScoreByTier: { supported: 60, standard: 70, independent: 80 },
+        criteria: [
+          {
+            id: "ka_transit_polite",
+            label: { ka: "თავაზიანი მიმართვა (უკაცრავად / გამარჯობა / ბოდიში / გთხოვთ)", en: "Polite Georgian opener", he: "פנייה מנומסת בגיאורגית" },
+            patterns: [/(უკაცრავად|გამარჯობა|ბოდიში|გთხოვთ|თუ შეიძლება|მადლობა)/],
+            required: true,
+          },
+          {
+            id: "ka_transit_route",
+            label: { ka: "მეტროს ან გზის კითხვა (მეტრო / რუსთაველ / სადგურ / საით / როგორ მივიდე / პირდაპირ)", en: "Ask about metro, station, or direction", he: "שאלת כיוון למטרו או לתחנה" },
+            patterns: [/(მეტრო|რუსთაველ|სადგურ|საით|როგორ მივიდე|პირდაპირ|მარცხნივ|მარჯვნივ|გზა)/],
+            required: true,
+          },
+        ],
+        hints: [
+          {
+            ka: "დაწერე: „უკაცრავად, როგორ მივიდე მეტრო რუსთაველამდე?“",
+            en: "Try: 'უკაცრავად, როგორ მივიდე მეტრო რუსთაველამდე?'",
+            he: "נסו: 'უკაცრავად, როგორ მივიდე მეტრო რუსთაველამდე?'",
+          },
+        ],
+        partnerReplies: {
+          passDefault: "წადით პირდაპირ გამზირზე და მარცხნივ დაინახავთ მეტროს შესასვლელს. კეთილი მგზავრობა!",
+          retryNudge: {
+            ka: "გამოიყენე „უკაცრავად“ და იკითხე მეტრო ან სადგური („როგორ მივიდე / საით“).",
+            en: "Include 'უკაცრავად' and ask for the metro or station ('საით / როგორ მივიდე').",
+            he: "הוסיפו 'უკაცრავად' ושאלו על המטרו או התחנה.",
+          },
+        },
+        naturalExamples: ["უკაცრავად, როგორ მივიდე მეტრო რუსთაველამდე? პირდაპირ უნდა წავიდე?"],
+        skillDimension: "pragmatic",
+        mode: "conversation",
+      },
+    ],
+  },
 };
 
 // ---- PII & Safety Screening ----

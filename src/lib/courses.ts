@@ -309,6 +309,7 @@ export function addCourse(params: {
         onboardingCompleted: true,
       };
       persistPrefs();
+      setSettings({ target: reactivated.explanationLang });
     }
     emit();
     return { course: reactivated, created: false };
@@ -333,6 +334,7 @@ export function addCourse(params: {
       onboardingCompleted: true,
     };
     persistPrefs();
+    setSettings({ target: createdCourse.explanationLang });
   }
   emit();
   return { course: createdCourse, created: true };
@@ -363,6 +365,7 @@ export function setActiveCourse(courseId: string | null): UserCourse | null {
     onboardingCompleted: true,
   };
   persistPrefs();
+  setSettings({ target: nextCourse.explanationLang });
   emit();
   return nextCourse;
 }
@@ -470,6 +473,11 @@ export function mergeCloudCoursesAndPrefs(params: {
       ...(typeof p.onboardingCompleted === "boolean" ? { onboardingCompleted: p.onboardingCompleted } : {}),
     };
     persistPrefs();
+  }
+  const active = coursesCache.find((c) => c.id === prefsCache.activeCourseId && c.status === "active")
+    ?? coursesCache.find((c) => c.status === "active");
+  if (active) {
+    setSettings({ target: active.explanationLang });
   }
   emit();
 }

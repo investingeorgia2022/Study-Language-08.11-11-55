@@ -14,8 +14,9 @@ import { useEffect, type ReactNode } from "react";
 import { THEME_SCRIPT } from "../lib/theme";
 import { LANG_SCRIPT, LangProvider, readLangCookie, useT } from "../lib/i18n";
 import { getUiLang } from "../lib/i18n.functions";
+import { buildWebAppJsonLd, SITE_NAME } from "../lib/seo";
+import { getSiteOrigin } from "../lib/seo.functions";
 import appCss from "../styles.css?url";
-import { reportLovableError } from "../lib/lovable-error-reporting";
 import { SiteHeader } from "../components/lv/SiteHeader";
 import { BottomNav } from "../components/lv/BottomNav";
 import { startAuth } from "../lib/auth";
@@ -29,6 +30,7 @@ import {
   loadCloudCourseState,
   syncMigratedCoursesToCloud,
 } from "../lib/courses.functions";
+import { hydrateLearningCloudSync, pushLearningStateToCloud } from "../lib/learning-sync";
 import { supabase } from "@/integrations/supabase/client";
 import { Toaster } from "../components/ui/sonner";
 
@@ -59,9 +61,6 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
   const t = useT();
-  useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
-  }, [error]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -96,41 +95,56 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   // The interface language comes from a cookie, so the server already renders in it.
-  beforeLoad: async () => ({ uiLang: typeof window === "undefined" ? await getUiLang() : readLangCookie(document.cookie) }),
-  head: ({ match }) => ({
-    // Replace these placeholders with the app's name and description when first building the app.
-    // Each content route, / included, must still set its own head(). Never add og:image or
-    // twitter:image here: every page without its own would inherit the root's preview image.
-    meta: [
-      { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: translate(match.context.uiLang, "LinguaVision — წაიკითხე და ისწავლე") },
-      { name: "description", content: "Word-by-word Georgian translation while you read Hebrew and English." },
-      { name: "author", content: "Lovable" },
-      { property: "og:title", content: "LinguaVision" },
-      { property: "og:description", content: "Word-by-word Georgian translation while you read Hebrew and English." },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: "@Lovable" },
-    ],
-    links: [
-      {
-        rel: "stylesheet",
-        href: appCss,
-      },
-      { rel: "preconnect", href: "https://fonts.googleapis.com", referrerPolicy: "no-referrer" },
-      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous", referrerPolicy: "no-referrer" },
-      {
-        rel: "stylesheet",
-        referrerPolicy: "no-referrer",
-        href: "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,800&family=Frank+Ruhl+Libre:wght@400;600&family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Noto+Sans+Georgian:wght@400;600&family=Noto+Serif+Georgian:wght@400;600&family=Noto+Sans+Hebrew:wght@400;600&family=Gveret+Levin&display=swap",
-      },
-      { rel: "icon", href: "/favicon.png", type: "image/png" },
-      { rel: "manifest", href: "/manifest.webmanifest" },
-      { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
-    ],
-    scripts: [{ children: THEME_SCRIPT }, { children: LANG_SCRIPT }],
+  beforeLoad: async () => ({
+    uiLang: typeof window === "undefined" ? await getUiLang() : readLangCookie(document.cookie),
+    siteOrigin: typeof window === "undefined" ? await getSiteOrigin() : window.location.origin,
   }),
+  head: ({ match }) => {
+    const title = translate(match.context.uiLang, "LinguaVision — წაიკითხე და ისწავლე");
+    const description =
+      "Learn Georgian, English, and Hebrew across all 6 directions with instant word-by-word translations, A1–B1 lessons, and spaced repetition.";
+    const locale = match.context.uiLang === "he" ? "he_IL" : match.context.uiLang === "en" ? "en_US" : "ka_GE";
+    return {
+      meta: [
+        { charSet: "utf-8" },
+        { name: "viewport", content: "width=device-width, initial-scale=1" },
+        { title },
+        { name: "description", content: description },
+        { property: "og:title", content: title },
+        { property: "og:description", content: description },
+        { property: "og:type", content: "website" },
+        { property: "og:site_name", content: SITE_NAME },
+        { property: "og:locale", content: locale },
+        { name: "twitter:card", content: "summary_large_image" },
+        { name: "twitter:title", content: title },
+        { name: "twitter:description", content: description },
+      ],
+      links: [
+        {
+          rel: "stylesheet",
+          href: appCss,
+        },
+        { rel: "preconnect", href: "https://fonts.googleapis.com", referrerPolicy: "no-referrer" },
+        { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous", referrerPolicy: "no-referrer" },
+        {
+          rel: "stylesheet",
+          referrerPolicy: "no-referrer",
+          href: "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,800&family=Frank+Ruhl+Libre:wght@400;600&family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Noto+Sans+Georgian:wght@400;600&family=Noto+Serif+Georgian:wght@400;600&family=Noto+Sans+Hebrew:wght@400;600&family=Gveret+Levin&display=swap",
+        },
+        { rel: "icon", href: "/favicon.png", type: "image/png" },
+        { rel: "manifest", href: "/manifest.webmanifest" },
+        { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
+      ],
+      scripts: [
+        { children: THEME_SCRIPT },
+        { children: LANG_SCRIPT },
+        {
+          type: "application/ld+json",
+          children: JSON.stringify(buildWebAppJsonLd(match.context.siteOrigin)),
+        },
+      ],
+    };
+  },
   shellComponent: RootShell,
   component: RootComponent,
   notFoundComponent: NotFoundComponent,
@@ -180,13 +194,19 @@ function RootComponent() {
         }
         const remote = await loadCloudCourseState();
         mergeCloudCoursesAndPrefs(remote);
+        await hydrateLearningCloudSync();
       } catch {
         /* local-first fallback remains active when offline or unconfigured */
       }
     };
     void syncCloud();
 
-    return startAuth((event) => {
+    const onOnline = () => {
+      void pushLearningStateToCloud().then(() => hydrateLearningCloudSync());
+    };
+    window.addEventListener("online", onOnline);
+
+    const stopAuth = startAuth((event) => {
       void router.invalidate();
       if (event === "SIGNED_OUT") queryClient.clear();
       else {
@@ -194,6 +214,10 @@ function RootComponent() {
         if (event === "SIGNED_IN") void syncCloud();
       }
     });
+    return () => {
+      window.removeEventListener("online", onOnline);
+      stopAuth();
+    };
   }, [router, queryClient]);
 
   return (

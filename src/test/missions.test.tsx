@@ -165,7 +165,7 @@ describe("Real-World Language Missions", () => {
   it("preserves legacy weekly photo-scan missions and strips all hidden rubrics from public catalog", () => {
     expect(MISSIONS).toHaveLength(5);
     expect(MISSION_XP).toBe(20);
-    expect(SCENARIO_MISSIONS).toHaveLength(8);
+    expect(SCENARIO_MISSIONS).toHaveLength(10);
 
     const serialized = JSON.stringify(SCENARIO_MISSIONS);
     expect(serialized).not.toContain('"correctChoiceId"');

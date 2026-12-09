@@ -1,7 +1,7 @@
 {
   "name": "LinguaVision",
   "short_name": "LinguaVision",
-  "description": "Read Hebrew and English with the Georgian meaning of each word shown right above it.",
+  "description": "Learn Georgian, English, and Hebrew across all 6 directions with word-by-word reading translations, A1–B1 lessons, and AI voice practice.",
   "lang": "ka",
   "start_url": "/",
   "scope": "/",

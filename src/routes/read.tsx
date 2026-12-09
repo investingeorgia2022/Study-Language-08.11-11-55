@@ -20,22 +20,21 @@ import { extractText } from "@/lib/import-file";
 import { loadHistory, saveHistory, setSettings, useSettings, type TranslationMode } from "@/lib/settings";
 import { request, whenReady } from "@/lib/translation-service";
 import { sendToLifeLesson, sendToShadow, takePendingText } from "@/lib/handoff";
+import { buildRouteSeoHead } from "@/lib/seo";
 import { recordLearningEvent } from "@/lib/intelligence";
 import { bump, today, useActiveProfile } from "@/lib/profiles";
 import { dailyGoals, earn, streak, useProgress } from "@/lib/progress";
 import { detectLang } from "@/lib/text";
 
 export const Route = createFileRoute("/read")({
-  head: ({ match }) => ({
-    meta: [
-      { title: translate(match.context.uiLang, "კითხვა — LinguaVision") },
-      { name: "description", content: "Paste or import a text and read it with word-by-word Georgian translation." },
-      { property: "og:title", content: translate(match.context.uiLang, "კითხვა — LinguaVision") },
-      { property: "og:description", content: "Paste or import a text and read it with word-by-word Georgian translation." },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
-    ],
-  }),
+  head: ({ match }) =>
+    buildRouteSeoHead({
+      title: translate(match.context.uiLang, "კითხვა — LinguaVision"),
+      description:
+        "Paste or import Georgian, English, or Hebrew text and read with instant word-by-word translations in any direction.",
+      path: "/read",
+      siteOrigin: match.context.siteOrigin,
+    }),
   component: ReadPage,
 });
 
@@ -222,7 +221,7 @@ function Reader({ text, startAt, onEdit }: { text: string; startAt: number; onEd
     return () => window.removeEventListener("keydown", onKey);
   }, [e]);
 
-  const hasHebrew = /[\u05D0-\u05EA]/.test(text);
+  const hasReadableTarget = Boolean(detectLang(text));
   // The settings bar slides away while reading down and returns on the first scroll up.
   const [barHidden, setBarHidden] = useState(false);
   useEffect(() => {
@@ -251,7 +250,7 @@ function Reader({ text, startAt, onEdit }: { text: string; startAt: number; onEd
       >
         <Button size="icon" variant="ghost" className={TOOL_BTN} aria-label={t("ტექსტის შეცვლა")} title={t("ტექსტის შეცვლა")} onClick={onEdit}><Pencil /></Button>
         <Button size="icon" variant="ghost" className={TOOL_BTN} aria-label={t("ტექსტის თავში")} title={t("ტექსტის თავში")} onClick={() => { e.stop(); window.scrollTo({ top: 0, behavior: "smooth" }); }}><ArrowUpToLine /></Button>
-        {hasHebrew && <Button size="icon" variant="ghost" className={TOOL_BTN} aria-label={t("გაიმეორე ხმამაღლა")} title={t("გაიმეორე ხმამაღლა")} onClick={() => { e.pause(); sendToShadow(text); void navigate({ to: "/coach" }); }}><Ear /></Button>}
+        {hasReadableTarget && <Button size="icon" variant="ghost" className={TOOL_BTN} aria-label={t("გაიმეორე ხმამაღლა")} title={t("გაიმეორე ხმამაღლა")} onClick={() => { e.pause(); sendToShadow(text); void navigate({ to: "/coach" }); }}><Ear /></Button>}
         <Button size="icon" variant="ghost" className={TOOL_BTN} aria-label={t("გაკვეთილად ქცევა")} title={t("გაკვეთილად ქცევა")} onClick={() => { e.pause(); sendToLifeLesson({ text, sourceType: "text" }); void navigate({ to: "/lesson" }); }}><Sparkles /></Button>
         <div className="flex h-8 min-w-0 flex-1 items-center rounded-xl border border-border bg-secondary/60 px-1 sm:gap-1 sm:px-1.5">
           <Button size="icon" variant="ghost" className="h-6 w-6 shrink-0 rounded-lg sm:h-7 sm:w-7 [&_svg]:size-3.5" aria-label={t("შრიფტის შემცირება")} onClick={() => setSettings({ fontSize: Math.max(16, settings.fontSize - 2) })}><Minus /></Button>

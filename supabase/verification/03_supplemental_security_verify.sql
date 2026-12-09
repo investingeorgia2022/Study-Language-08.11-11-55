@@ -305,3 +305,132 @@ LEFT JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = expected.table_na
 LEFT JOIN pg_trigger t ON t.tgrelid = c.oid AND t.tgname = expected.trigger_name AND NOT t.tgisinternal
 LEFT JOIN pg_proc p ON p.oid = t.tgfoid
 ORDER BY expected.table_name, expected.trigger_name;
+
+-- 10. Confirm public.exchange_minor_lock() preserves trigger, OID binding, grants, search_path,
+--     bidirectional service_role/postgres/supabase_admin updates (no forced revert),
+--     bidirectional authenticated/anon blocking, and fail-closed JWT claim logic (read-only)
+WITH fn_ctx AS (
+  SELECT p.oid AS function_oid,
+         p.proname AS function_name,
+         pg_get_function_identity_arguments(p.oid) AS identity_args,
+         pg_get_function_result(p.oid) AS return_type,
+         l.lanname AS language,
+         p.prosecdef AS is_security_definer,
+         p.proconfig AS function_config,
+         p.proacl,
+         btrim(
+           regexp_replace(
+             regexp_replace(
+               regexp_replace(p.prosrc, '/\*.*?\*/', '', 'gs'),
+               '--[^\r\n]*',
+               '',
+               'g'
+             ),
+             '\s+',
+             ' ',
+             'g'
+           )
+         ) AS norm_src,
+         c.oid AS table_oid,
+         t.oid AS trigger_oid,
+         t.tgname AS trigger_name,
+         t.tgenabled AS trigger_enabled,
+         t.tgtype AS trigger_type,
+         t.tgfoid AS trigger_fn_oid,
+         pg_get_triggerdef(t.oid) AS trigger_def
+  FROM pg_namespace n
+  JOIN pg_proc p
+    ON p.pronamespace = n.oid
+   AND p.proname = 'exchange_minor_lock'
+   AND pg_get_function_identity_arguments(p.oid) = ''
+  JOIN pg_language l ON l.oid = p.prolang
+  LEFT JOIN pg_class c
+    ON c.relnamespace = n.oid
+   AND c.relname = 'exchange_profiles'
+   AND c.relkind = 'r'
+  LEFT JOIN pg_trigger t
+    ON t.tgrelid = c.oid
+   AND t.tgname = 'exchange_minor_lock'
+   AND NOT t.tgisinternal
+  WHERE n.nspname = 'public'
+),
+checks AS (
+  SELECT *,
+         COALESCE(array_to_string(function_config, ','), '') ~ 'search_path=public,\s*pg_temp' AS has_expected_search_path,
+         (
+           proacl IS NOT NULL
+           AND NOT EXISTS (
+             SELECT 1
+             FROM pg_catalog.aclexplode(proacl) a
+             WHERE a.grantee = 0::oid
+               AND a.privilege_type = 'EXECUTE'
+           )
+           AND NOT has_function_privilege('anon', function_oid, 'EXECUTE')
+           AND NOT has_function_privilege('authenticated', function_oid, 'EXECUTE')
+         ) AS has_safe_function_grants,
+         (
+           table_oid IS NOT NULL
+           AND NOT has_table_privilege('anon', table_oid, 'UPDATE')
+           AND NOT has_column_privilege('anon', table_oid, 'is_minor', 'UPDATE')
+           AND NOT has_column_privilege('authenticated', table_oid, 'is_minor', 'UPDATE')
+           AND has_column_privilege('service_role', table_oid, 'is_minor', 'UPDATE')
+         ) AS has_safe_column_privileges,
+         (
+           trigger_oid IS NOT NULL
+           AND trigger_fn_oid = function_oid
+           AND trigger_enabled = 'O'
+           AND (trigger_type & 1) <> 0   -- FOR EACH ROW
+           AND (trigger_type & 2) <> 0   -- BEFORE
+           AND (trigger_type & 16) <> 0  -- UPDATE
+         ) AS has_valid_trigger_binding,
+         (
+           norm_src !~* '\mNEW\s*\.\s*is_minor\s*:='
+           AND norm_src !~* '\mOLD\s*\.\s*is_minor\s+AND\s+NOT\s+NEW\s*\.\s*is_minor\M'
+         ) AS no_forced_minor_revert,
+         (
+           norm_src ~* 'IF\s+NEW\.is_minor\s+IS\s+NOT\s+DISTINCT\s+FROM\s+OLD\.is_minor\s+THEN\s+RETURN\s+NEW;\s+END\s+IF;'
+           AND norm_src ~* 'IF\s+current_user\s+NOT\s+IN\s*\(\s*''service_role''\s*,\s*''postgres''\s*,\s*''supabase_admin''\s*\)\s+THEN\s+RAISE\s+EXCEPTION\s+''is_minor_immutable'';\s+END\s+IF;'
+           AND norm_src ~* 'BEGIN\s+v_claims_json\s*:=\s*v_claims_raw::json;\s+v_claims\s*:=\s*v_claims_raw::jsonb;\s+EXCEPTION\s+WHEN\s+OTHERS\s+THEN\s+RAISE\s+EXCEPTION\s+''is_minor_immutable'';\s+END;'
+           AND norm_src ~* 'IF\s+jsonb_typeof\(v_claims\)\s*<>\s*''object''\s+THEN\s+RAISE\s+EXCEPTION\s+''is_minor_immutable'';\s+END\s+IF;'
+           AND norm_src ~* 'FROM\s+json_each\(v_claims_json\)\s+WHERE\s+key\s*=\s*''role'';\s+IF\s+v_role_count\s*<>\s*1\s+THEN\s+RAISE\s+EXCEPTION\s+''is_minor_immutable'';\s+END\s+IF;'
+           AND norm_src ~* 'IF\s+jsonb_typeof\(v_claims\s*->\s*''role''\)\s*<>\s*''string''\s+THEN\s+RAISE\s+EXCEPTION\s+''is_minor_immutable'';\s+END\s+IF;'
+           AND norm_src ~* 'IF\s+v_json_role\s+IS\s+NULL\s+OR\s+btrim\(v_json_role\)\s*=\s*''''\s+THEN\s+RAISE\s+EXCEPTION\s+''is_minor_immutable'';\s+END\s+IF;'
+           AND norm_src ~* 'IF\s+v_claim_role\s+IS\s+NOT\s+NULL\s+AND\s+v_claim_role\s*<>\s*v_json_role\s+THEN\s+RAISE\s+EXCEPTION\s+''is_minor_immutable'';\s+END\s+IF;'
+           AND norm_src ~* 'IF\s+v_effective_role\s+IS\s+NOT\s+NULL\s+AND\s+v_effective_role\s*<>\s*''service_role''\s+THEN\s+RAISE\s+EXCEPTION\s+''is_minor_immutable'';\s+END\s+IF;\s+RETURN\s+NEW;\s+END\s*$'
+           AND strpos(norm_src, 'NEW.is_minor IS NOT DISTINCT FROM OLD.is_minor') > 0
+           AND strpos(norm_src, 'NEW.is_minor IS NOT DISTINCT FROM OLD.is_minor') < strpos(norm_src, 'current_user NOT IN')
+           AND strpos(norm_src, 'current_user NOT IN') < strpos(norm_src, 'request.jwt.claims')
+           AND strpos(norm_src, 'request.jwt.claims') < strpos(norm_src, 'v_effective_role <> ''service_role''')
+           AND strpos(norm_src, 'v_effective_role <> ''service_role''') < strpos(norm_src, 'END IF; RETURN NEW; END')
+         ) AS has_valid_fail_closed_logic
+  FROM fn_ctx
+)
+SELECT function_oid,
+       function_name,
+       identity_args,
+       return_type,
+       language,
+       is_security_definer,
+       function_config,
+       has_expected_search_path,
+       has_safe_function_grants,
+       has_safe_column_privileges,
+       trigger_oid,
+       trigger_name,
+       trigger_enabled,
+       trigger_def,
+       has_valid_trigger_binding,
+       no_forced_minor_revert,
+       has_valid_fail_closed_logic,
+       (
+         return_type = 'trigger'
+         AND language = 'plpgsql'
+         AND NOT is_security_definer
+         AND has_expected_search_path
+         AND has_safe_function_grants
+         AND has_safe_column_privileges
+         AND has_valid_trigger_binding
+         AND no_forced_minor_revert
+         AND has_valid_fail_closed_logic
+       ) AS all_checks_passed
+FROM checks;

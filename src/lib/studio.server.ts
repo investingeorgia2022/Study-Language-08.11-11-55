@@ -26,18 +26,31 @@ Only include words you are certain belong to this root. Never invent words. If y
   return { words, error: null };
 }
 
+const LANG_SCRIPT: Record<L, RegExp> = {
+  he: /[\u05D0-\u05EA]/,
+  en: /[A-Za-z]/,
+  ka: /[\u10A0-\u10FF]/,
+};
+
 export type WalkSentence = { ask: string; expect: string };
-/** Short say-it-in-Hebrew tasks built from the learner's own words. */
-export async function walkSentencesAi(words: { word: string; meaning: string }[], lang: L): Promise<{ tasks: WalkSentence[]; error: string | null }> {
+/** Short say-it-in-target-language tasks built from the learner's own words. */
+export async function walkSentencesAi(
+  words: { word: string; meaning: string }[],
+  lang: L,
+  targetLang: L = "he",
+): Promise<{ tasks: WalkSentence[]; error: string | null }> {
   const r = await runStructured<{ tasks: WalkSentence[] }>(
     "walk_tasks",
     obj({ tasks: { type: "array", items: obj({ ask: str, expect: str }) } }),
-    `You prepare a hands-free speaking drill for a beginner learning Hebrew (the learner may be a child: keep everything age-appropriate).
-From the Hebrew words the user lists, write ${Math.min(4, words.length)} very short everyday Hebrew sentences (3 to 5 words each), each using one of those words.
-"expect": the Hebrew sentence without niqqud and without punctuation. "ask": the same sentence in natural ${NAMES[lang]}.
+    `You prepare a hands-free speaking drill for a beginner learning ${NAMES[targetLang]} (the learner may be a child: keep everything age-appropriate).
+From the ${NAMES[targetLang]} words the user lists, write ${Math.min(4, words.length)} very short everyday ${NAMES[targetLang]} sentences (3 to 5 words each), each using one of those words.
+"expect": the ${NAMES[targetLang]} sentence${targetLang === "he" ? " without niqqud and" : ""} without trailing punctuation. "ask": the same sentence in natural ${NAMES[lang]}.
 Use only simple, common vocabulary.`,
     words.map((w) => `${w.word} — ${w.meaning}`).join("\n"),
   );
   if (!r.data) return { tasks: [], error: r.error ?? "unavailable" };
-  return { tasks: r.data.tasks.filter((x) => /[\u05D0-\u05EA]/.test(x.expect) && x.ask.trim()).slice(0, 4), error: null };
+  return {
+    tasks: r.data.tasks.filter((x) => LANG_SCRIPT[targetLang].test(x.expect) && x.ask.trim()).slice(0, 4),
+    error: null,
+  };
 }

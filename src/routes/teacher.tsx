@@ -46,6 +46,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/lib/auth";
+import { getActiveCourse, useCourseState } from "@/lib/courses";
 import { takeScene, takeSceneTargetLang } from "@/lib/handoff";
 import { translate, useT, useUiLang } from "@/lib/i18n";
 import {
@@ -98,31 +99,20 @@ import {
   tutorSummarizeSession,
   tutorTranscribeVoice,
 } from "@/lib/tutor.functions";
+import { buildRouteSeoHead } from "@/lib/seo";
 import type { TutorTurnServiceResult } from "@/lib/tutor.server";
 import { cn } from "@/lib/utils";
 import { addWord, useMyVocab } from "@/lib/vocab";
 
 export const Route = createFileRoute("/teacher")({
-  head: ({ match }) => ({
-    meta: [
-      { title: translate(match.context.uiLang, "AI მასწავლებელი — LinguaVision") },
-      {
-        name: "description",
-        content:
-          "Adaptive AI language tutor with transparent learning memory, structured corrections, roleplay scenarios, and grounded session summaries.",
-      },
-      {
-        property: "og:title",
-        content: translate(match.context.uiLang, "AI მასწავლებელი — LinguaVision"),
-      },
-      {
-        property: "og:description",
-        content: "Practise Hebrew, English or Georgian with an adaptive AI tutor and learning memory.",
-      },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
-    ],
-  }),
+  head: ({ match }) =>
+    buildRouteSeoHead({
+      title: translate(match.context.uiLang, "AI მასწავლებელი — LinguaVision"),
+      description:
+        "Adaptive AI language tutor across Georgian, English, and Hebrew with transparent learning memory, roleplay scenarios, and structured corrections.",
+      path: "/teacher",
+      siteOrigin: match.context.siteOrigin,
+    }),
   component: GatedTeacher,
 });
 
@@ -147,6 +137,16 @@ function GatedTeacher() {
 const LEVELS: CefrLevel[] = ["A1", "A2", "B1", "B2", "C1", "C2"];
 const TTS_RATES = [0.75, 0.9, 1.0, 1.15] as const;
 const VOICE_LOCALE: Record<Lang, string> = { he: "he-IL", en: "en-US", ka: "ka-GE" };
+
+function scenarioPlaceKey(id: RoleplayScenarioId, defaultPlace: string, learning: Lang): string {
+  if (id === "cafe") {
+    return learning === "en" ? "ქალაქის კაფე" : learning === "ka" ? "თბილისის კაფე" : "თელ-ავივი";
+  }
+  if (id === "market") {
+    return learning === "en" ? "ადგილობრივი ბაზარი" : learning === "ka" ? "თბილისის ბაზარი" : "მახანე იეჰუდა (შუკი)";
+  }
+  return defaultPlace;
+}
 
 const SCENARIOS: {
   id: RoleplayScenarioId;
@@ -205,6 +205,8 @@ export function TeacherWorkspace() {
   const settings = useSettings();
   const profile = useActiveProfile();
   const auth = useAuth();
+  useCourseState();
+  const activeCourse = getActiveCourse(profile.id);
 
   const prefs = useTutorPrefs(profile.id);
   const memories = useTutorMemories(profile.id);
@@ -235,7 +237,9 @@ export function TeacherWorkspace() {
     return sessions[0] ?? null;
   }, [activeSessionId, sessions]);
 
-  const [learning, setLearning] = useState<Lang>(() => activeSession?.targetLang ?? "he");
+  const [learning, setLearning] = useState<Lang>(
+    () => activeSession?.targetLang ?? activeCourse?.learningLang ?? "he",
+  );
   const [level, setLevel] = useState<CefrLevel>(() => activeSession?.level ?? "A1");
   const [mode, setMode] = useState<TutorMode>(() => activeSession?.mode ?? "free_conversation");
   const [scenario, setScenario] = useState<RoleplayScenarioId | undefined>(
@@ -243,6 +247,7 @@ export function TeacherWorkspace() {
   );
   const [topic, setTopic] = useState(() => activeSession?.topic ?? "");
   const [goal, setGoal] = useState(() => activeSession?.goal ?? "");
+  const prevCourseRef = useRef(activeCourse?.id ?? null);
 
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -341,7 +346,25 @@ export function TeacherWorkspace() {
     };
   }, []);
 
-  const nativeLang: Lang = learning === uiLang ? (learning === "ka" ? "en" : "ka") : uiLang;
+  // Sync learning language when active course changes and no conversation is in progress
+  useEffect(() => {
+    const nextCourseId = activeCourse?.id ?? null;
+    if (prevCourseRef.current !== nextCourseId) {
+      prevCourseRef.current = nextCourseId;
+      if (activeCourse && (!activeSession || activeSession.messages.length === 0)) {
+        setLearning(activeCourse.learningLang);
+      }
+    }
+  }, [activeCourse, activeSession]);
+
+  const nativeLang: Lang =
+    activeCourse && activeCourse.learningLang === learning
+      ? activeCourse.explanationLang
+      : learning === uiLang
+        ? learning === "ka"
+          ? "en"
+          : "ka"
+        : uiLang;
 
   // Compact demonstrated-level note from Personal Language Intelligence (without leaking raw personal data)
   const demonstratedLevelNote = useMemo(() => {
@@ -1305,7 +1328,7 @@ export function TeacherWorkspace() {
                     scenario === id ? "opacity-85" : "text-muted-foreground",
                   )}
                 >
-                  {t(placeKey)}
+                  {t(scenarioPlaceKey(id, placeKey, learning))}
                 </span>
               </button>
             ))}

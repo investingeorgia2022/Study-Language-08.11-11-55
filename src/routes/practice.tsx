@@ -4,13 +4,18 @@ import { fallback, zodValidator } from "@tanstack/zod-adapter";
 import { useMemo, useState } from "react";
 import { CalendarDays, Footprints, Languages, ListChecks, MapPin, Mic, PenLine, Shuffle, Sprout, TextCursorInput, TreeDeciduous, Volume2 } from "lucide-react";
 import { z } from "zod";
+import { CourseSwitch } from "@/components/lv/CourseSwitch";
 import { Cloze, Pronounce, Quiz, Scramble } from "@/components/lv/practice/Exercises";
 import { Alphabet, Roots } from "@/components/lv/practice/Guides";
 import { BadgeGrid, Celebration, Hud } from "@/components/lv/practice/Hud";
-import { PRACTICE_DECK, type DeckCard } from "@/lib/hebrew";
+import { COURSE_LANG_META, getActiveCourse, useCourseState } from "@/lib/courses";
+import { type DeckCard } from "@/lib/hebrew";
 import { useT } from "@/lib/i18n";
 import { useActiveProfile } from "@/lib/profiles";
 import { earn, type Activity } from "@/lib/progress";
+import { useSettings } from "@/lib/settings";
+import { buildRouteSeoHead } from "@/lib/seo";
+import { getStarterDeck } from "@/lib/starter-decks";
 import { normalizeWord } from "@/lib/text";
 import { useMyVocab } from "@/lib/vocab";
 import { cn } from "@/lib/utils";
@@ -35,16 +40,14 @@ const MORE = [
 
 export const Route = createFileRoute("/practice")({
   validateSearch: zodValidator(z.object({ tab: fallback(z.string(), "quiz").default("quiz") })),
-  head: ({ match }) => ({
-    meta: [
-      { title: translate(match.context.uiLang, "პრაქტიკა — LinguaVision") },
-      { name: "description", content: "Interactive Hebrew practice: word quiz, letter scramble, missing words, pronunciation trainer, alphabet and niqqud guide, and a root analyzer." },
-      { property: "og:title", content: translate(match.context.uiLang, "პრაქტიკა — LinguaVision") },
-      { property: "og:description", content: "Hebrew quizzes, pronunciation training, the alphabet with niqqud and word roots — with XP, streaks and badges." },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
-    ],
-  }),
+  head: ({ match }) =>
+    buildRouteSeoHead({
+      title: translate(match.context.uiLang, "პრაქტიკა — LinguaVision"),
+      description:
+        "Interactive practice across Georgian, English, and Hebrew: word quiz, letter scramble, missing words, pronunciation trainer, alphabet and roots.",
+      path: "/practice",
+      siteOrigin: match.context.siteOrigin,
+    }),
   component: PracticePage,
 });
 
@@ -54,10 +57,17 @@ function PracticePage() {
   const active = TABS.find((x) => x.id === tab) ?? TABS[0];
   return (
     <main className="mx-auto max-w-5xl px-4 py-8 lg:px-8">
-      <h1 className="font-display text-4xl font-bold tracking-tight md:text-5xl">
-        {t("პრაქტიკის")} <span className="text-gold">{t("ცენტრი")}</span>
-      </h1>
-      <p className="mt-2 text-muted-foreground">{t("ივარჯიშე ებრაულში ყოველდღე: დააგროვე XP, შეინარჩუნე სერია და გახსენი ბეიჯები.")}</p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-4xl font-bold tracking-tight md:text-5xl">
+            {t("პრაქტიკის")} <span className="text-gold">{t("ცენტრი")}</span>
+          </h1>
+          <p className="mt-2 text-muted-foreground">{t("ივარჯიშე ყოველდღე: დააგროვე XP, შეინარჩუნე სერია და გახსენი ბეიჯები.")}</p>
+        </div>
+        <ClientOnly fallback={null}>
+          <CourseSwitch />
+        </ClientOnly>
+      </div>
       <ClientOnly fallback={<div aria-busy="true" className="mt-6 h-44 rounded-3xl luxury-card" />}>
         <Hub tab={active.id} />
       </ClientOnly>
@@ -68,24 +78,38 @@ function PracticePage() {
 function Hub({ tab }: { tab: TabId }) {
   const t = useT();
   const profile = useActiveProfile();
+  const settings = useSettings();
+  useCourseState();
+  const activeCourse = getActiveCourse(profile.id);
+  const learningLang = activeCourse?.learningLang ?? "he";
+  const explanationLang =
+    activeCourse?.explanationLang ??
+    (settings.target === learningLang ? (learningLang === "ka" ? "en" : "ka") : settings.target);
+
   const mine = useMyVocab(profile.id);
   const [gain, setGain] = useState<{ id: number; xp: number } | null>(null);
   const [won, setWon] = useState<string[]>([]);
-  const own = mine.filter((v) => v.src === "he" && v.target === "ka" && v.meaning);
+  const own = mine.filter((v) => v.src === learningLang && v.target === explanationLang && v.meaning);
   const ownKey = own.map((v) => v.id).join("|");
-  // Built-in words plus the learner's own saved Hebrew words.
+  // Starter deck for the active course pair plus the learner's own saved words.
   const deck = useMemo(() => {
-    const seen = new Set(PRACTICE_DECK.map((c) => c.word));
+    const starter = getStarterDeck(learningLang, explanationLang);
+    const seen = new Set(starter.map((c) => c.word));
     const extra: DeckCard[] = [];
     for (const v of own) {
       const word = normalizeWord(v.word);
       if (!word || seen.has(word)) continue;
       seen.add(word);
-      extra.push({ word, pointed: v.word, meaning: v.meaning, ...(v.example ? { example: v.example } : {}) });
+      extra.push({
+        word,
+        pointed: v.word,
+        meaning: v.meaning,
+        ...(v.example ? { example: v.example } : {}),
+      });
     }
-    return [...PRACTICE_DECK, ...extra];
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- ownKey stands for the list contents
-  }, [ownKey]);
+    return [...starter, ...extra];
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ownKey & language pair capture list changes
+  }, [ownKey, learningLang, explanationLang]);
   const onEarn = (act: Activity, xp: number) => {
     const unlocked = earn(profile.id, act, xp);
     if (xp > 0) setGain({ id: Date.now(), xp });
@@ -119,17 +143,22 @@ function Hub({ tab }: { tab: TabId }) {
         ))}
       </nav>
       <section aria-label={t(current.label)} className="mt-5 rounded-3xl luxury-card p-5 md:p-7">
-        <h2 className="mb-4 font-display text-2xl font-semibold">{t(current.label)}</h2>
-        {tab === "quiz" && <Quiz deck={deck} onEarn={onEarn} />}
-        {tab === "scramble" && <Scramble deck={deck} onEarn={onEarn} />}
-        {tab === "cloze" && <Cloze deck={deck} onEarn={onEarn} />}
-        {tab === "pronounce" && <Pronounce deck={deck} onEarn={onEarn} />}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-2xl font-semibold">{t(current.label)}</h2>
+          <span className="text-xs font-medium text-muted-foreground">
+            {COURSE_LANG_META[learningLang].flag} {COURSE_LANG_META[learningLang].nativeLabel} → {COURSE_LANG_META[explanationLang].nativeLabel}
+          </span>
+        </div>
+        {tab === "quiz" && <Quiz key={`${learningLang}>${explanationLang}:quiz`} deck={deck} onEarn={onEarn} learningLang={learningLang} explanationLang={explanationLang} />}
+        {tab === "scramble" && <Scramble key={`${learningLang}>${explanationLang}:scramble`} deck={deck} onEarn={onEarn} learningLang={learningLang} explanationLang={explanationLang} />}
+        {tab === "cloze" && <Cloze key={`${learningLang}>${explanationLang}:cloze`} deck={deck} onEarn={onEarn} learningLang={learningLang} explanationLang={explanationLang} />}
+        {tab === "pronounce" && <Pronounce key={`${learningLang}>${explanationLang}:pronounce`} deck={deck} onEarn={onEarn} learningLang={learningLang} explanationLang={explanationLang} />}
         {tab === "alphabet" && <Alphabet onEarn={onEarn} />}
         {tab === "roots" && <Roots onEarn={onEarn} />}
       </section>
-      {(tab === "quiz" || tab === "scramble" || tab === "pronounce") && (
+      {(tab === "quiz" || tab === "scramble" || tab === "pronounce" || tab === "cloze") && (
         <p className="mt-2.5 text-xs text-muted-foreground">
-          {t("სავარჯიშოებში")} {deck.length} {t("სიტყვაა: ჩაშენებული სია და შენს ლექსიკონში შენახული ებრაული სიტყვები.")}
+          {t("სავარჯიშოებში")} {deck.length} {t("სიტყვაა: ჩაშენებული სია და შენს ლექსიკონში შენახული სიტყვები.")}
         </p>
       )}
       <section className="mt-8">

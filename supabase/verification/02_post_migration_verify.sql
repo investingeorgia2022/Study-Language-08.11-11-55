@@ -42,7 +42,9 @@ FROM (
     ('passport_share_links'),
     ('passport_share_access_logs'),
     ('user_preferences'),
-    ('learning_courses')
+    ('learning_courses'),
+    ('user_vocabulary'),
+    ('user_progress')
 ) AS expected(table_name)
 LEFT JOIN pg_namespace n ON n.nspname = 'public'
 LEFT JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = expected.table_name AND c.relkind = 'r'

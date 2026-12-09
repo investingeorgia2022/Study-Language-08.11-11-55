@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { zodValidator } from "@tanstack/zod-adapter";
-import { Sparkles } from "lucide-react";
+import { BookOpen, Clock, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
+import { CourseSwitch } from "@/components/lv/CourseSwitch";
 import { LessonCompletionStage } from "@/components/lv/lesson/LessonCompletionStage";
 import { LessonImportStage } from "@/components/lv/lesson/LessonImportStage";
 import { LessonPlayerStage } from "@/components/lv/lesson/LessonPlayerStage";
@@ -13,13 +14,22 @@ import {
   type ProcessingStageKind,
 } from "@/components/lv/lesson/LessonProcessingStage";
 import { LessonReviewStage, type ReviewConfig } from "@/components/lv/lesson/LessonReviewStage";
+import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { ocrImages } from "@/lib/ai.functions";
 import { useAuth } from "@/lib/auth";
+import { COURSE_LANG_META, getActiveCourse, useCourseState } from "@/lib/courses";
 import { takeLifeLessonDraft } from "@/lib/handoff";
 import { translate, useT, useUiLang } from "@/lib/i18n";
 import { imageFileToDataUrl, pdfToDataUrls } from "@/lib/images";
 import { extractText } from "@/lib/import-file";
+import {
+  starterLessonsForLang,
+  starterLessonToLifeRecord,
+  type StarterLessonSpec,
+} from "@/lib/starter-lessons";
+import type { Lang } from "@/lib/text";
+import { cn } from "@/lib/utils";
 import {
   buildLessonIdempotencyKey,
   classifyInputFile,
@@ -53,6 +63,7 @@ import {
   transcribeSourceAudio,
 } from "@/lib/life-lesson.functions";
 import { recordLearningEvent, type SkillDimension } from "@/lib/intelligence";
+import { buildRouteSeoHead } from "@/lib/seo";
 import { useActiveProfile } from "@/lib/profiles";
 import { earn } from "@/lib/progress";
 import { useSettings } from "@/lib/settings";
@@ -60,27 +71,14 @@ import { useMyVocab } from "@/lib/vocab";
 
 export const Route = createFileRoute("/lesson")({
   validateSearch: zodValidator(z.object({ id: z.string().optional() })),
-  head: ({ match }) => ({
-    meta: [
-      { title: translate(match.context.uiLang, "ცხოვრებიდან გაკვეთილამდე — LinguaVision") },
-      {
-        name: "description",
-        content:
-          "Turn real-world photos, PDFs, texts and audio into structured, traceable language lessons.",
-      },
-      {
-        property: "og:title",
-        content: translate(match.context.uiLang, "ცხოვრებიდან გაკვეთილამდე — LinguaVision"),
-      },
-      {
-        property: "og:description",
-        content:
-          "Turn real-world photos, PDFs, texts and audio into structured, traceable language lessons.",
-      },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
-    ],
-  }),
+  head: ({ match }) =>
+    buildRouteSeoHead({
+      title: translate(match.context.uiLang, "ცხოვრებიდან გაკვეთილამდე — LinguaVision"),
+      description:
+        "Study A1–B1 starter lessons or turn photos, PDFs, texts, and audio into structured language lessons in Georgian, English, and Hebrew.",
+      path: "/lesson",
+      siteOrigin: match.context.siteOrigin,
+    }),
   component: LifeLessonPage,
 });
 
@@ -106,8 +104,15 @@ function LifeLessonPage() {
   const auth = useAuth();
   const settings = useSettings();
   const profile = useActiveProfile();
+  useCourseState();
+  const activeCourse = getActiveCourse(profile.id);
+  const courseLearningLang: Lang = activeCourse?.learningLang ?? "he";
+  const courseExplanationLang: Lang =
+    activeCourse?.explanationLang ?? resolveTargetLang(courseLearningLang, settings.target);
   const myVocab = useMyVocab(profile.id);
   const savedLessons = useLifeLessons(profile.id);
+  const [starterFilterLang, setStarterFilterLang] = useState<Lang>(() => courseLearningLang);
+  const prevCourseKeyRef = useRef(`${activeCourse?.id ?? ""}:${courseLearningLang}:${courseExplanationLang}`);
 
   const runOcr = useServerFn(ocrImages);
   const runAudioTranscribe = useServerFn(transcribeSourceAudio);
@@ -149,15 +154,30 @@ function LifeLessonPage() {
 
   const [config, setConfig] = useState<ReviewConfig>(() => ({
     title: "",
-    sourceLang: "he",
+    sourceLang: courseLearningLang,
     langConfirmed: false,
-    targetLang: settings.target,
+    targetLang: courseExplanationLang,
     level: suggestCefrForLearner(profile.ageGroup, myVocab.length),
     lengthPref: "standard",
     emphasis: "balanced",
     goal: "general",
     includeAdapted: false,
   }));
+
+  useEffect(() => {
+    const key = `${activeCourse?.id ?? ""}:${courseLearningLang}:${courseExplanationLang}`;
+    if (prevCourseKeyRef.current !== key) {
+      prevCourseKeyRef.current = key;
+      setStarterFilterLang(courseLearningLang);
+      if (mode === "import") {
+        setConfig((prev) => ({
+          ...prev,
+          sourceLang: courseLearningLang,
+          targetLang: courseExplanationLang,
+        }));
+      }
+    }
+  }, [activeCourse?.id, courseLearningLang, courseExplanationLang, mode]);
 
   const opTokenRef = useRef(0);
   const lastActionRef = useRef<"extract" | "generate">("extract");
@@ -214,10 +234,32 @@ function LifeLessonPage() {
       title: params.title ?? prev.title,
       sourceLang: det.lang,
       langConfirmed: !det.ambiguous,
-      targetLang: resolveTargetLang(det.lang, settings.target),
+      targetLang:
+        activeCourse && activeCourse.learningLang === det.lang
+          ? activeCourse.explanationLang
+          : resolveTargetLang(det.lang, settings.target),
       level: suggestCefrForLearner(profile.ageGroup, myVocab.length),
     }));
     setMode("review");
+  };
+
+  const openStarterLesson = (spec: StarterLessonSpec) => {
+    const explanationLang =
+      activeCourse && activeCourse.learningLang === spec.targetLang
+        ? activeCourse.explanationLang
+        : resolveTargetLang(spec.targetLang, settings.target);
+    const expectedId = `starter_${spec.id}_${explanationLang}`;
+    const existing =
+      savedLessons.find((l) => l.id === expectedId) ?? getLifeLessonById(expectedId, profile.id);
+    if (existing) {
+      setActiveLessonId(existing.id);
+      setMode("player");
+      return;
+    }
+    const record = starterLessonToLifeRecord(spec, explanationLang, profile.id);
+    const saved = saveLifeLessonRecord(record);
+    setActiveLessonId(saved.id);
+    setMode("player");
   };
 
   // Load handoff draft from Scan / Read / Library OR ?id= query param
@@ -691,26 +733,118 @@ function LifeLessonPage() {
             {t("რეალური მასალა — სრული გაკვეთილი")}
           </h1>
         </div>
+        <CourseSwitch />
       </div>
 
       {mode === "import" && (
-        <LessonImportStage
-          online={online}
-          savedLessons={savedLessons}
-          onSubmitText={(txt) => {
-            setPendingFile(null);
-            replaceAudioUrl(null);
-            const cleaned = sanitizePlainText(txt);
-            if (!cleaned) return;
-            enterReviewWithText({ cleaned, type: "text" });
-          }}
-          onSelectFile={(f) => void extractFromFile(f)}
-          onOpenLesson={(item) => {
-            setActiveLessonId(item.id);
-            setMode("player");
-          }}
-          onDeleteLesson={handleDeleteLesson}
-        />
+        <div className="space-y-6">
+          <section
+            aria-label={t("საწყისი კურიკულუმი (A1–B1)")}
+            className="rounded-3xl luxury-card p-5 sm:p-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="flex items-center gap-2 font-display text-xl font-semibold text-foreground">
+                  <BookOpen className="h-5 w-5 text-primary" />
+                  <span>{t("საწყისი კურიკულუმი (A1–B1)")}</span>
+                </h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t("სტრუქტურირებული გაკვეთილები დიალოგით, ლექსიკით, გრამატიკითა და ქვიზით — მუშაობს ოფლაინაც.")}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 rounded-full border border-border bg-secondary/60 p-1">
+                {(["he", "en", "ka"] as const).map((langOpt) => (
+                  <button
+                    key={langOpt}
+                    type="button"
+                    aria-pressed={starterFilterLang === langOpt}
+                    onClick={() => setStarterFilterLang(langOpt)}
+                    className={cn(
+                      "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                      starterFilterLang === langOpt
+                        ? "bg-gold text-primary-foreground shadow-glow"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {COURSE_LANG_META[langOpt].flag} {COURSE_LANG_META[langOpt].nativeLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              {starterLessonsForLang(starterFilterLang).map((spec) => {
+                const expLang =
+                  activeCourse && activeCourse.learningLang === spec.targetLang
+                    ? activeCourse.explanationLang
+                    : resolveTargetLang(spec.targetLang, settings.target);
+                const existing = savedLessons.find(
+                  (l) => l.id === `starter_${spec.id}_${expLang}`,
+                );
+                const titleLang = uiLang === spec.targetLang ? expLang : uiLang;
+                return (
+                  <div
+                    key={spec.id}
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-secondary/40 p-4"
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="rounded-lg border border-primary/35 bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
+                          {spec.level}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                          <Clock className="h-3 w-3" />
+                          {spec.estMinutes} {t("წთ")}
+                          {existing?.status === "completed" && (
+                            <span className="ms-1.5 font-semibold text-verified">
+                              · {t("დასრულებული")}
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                      <h3 className="mt-2 font-display text-base font-semibold text-foreground">
+                        {spec.title[titleLang] || spec.title.ka}
+                      </h3>
+                      <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                        {spec.summary[titleLang] || spec.summary.ka}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-border/70 pt-3">
+                      <span className="text-[11px] text-subtle">
+                        {spec.vocab.length} {t("სიტყვა")} · {spec.quiz.length} {t("ქვიზი")}
+                      </span>
+                      <Button
+                        size="sm"
+                        className="rounded-xl bg-gold text-primary-foreground shadow-glow"
+                        onClick={() => openStarterLesson(spec)}
+                      >
+                        {existing ? t("გაგრძელება") : t("დაწყება")}
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <LessonImportStage
+            online={online}
+            savedLessons={savedLessons}
+            onSubmitText={(txt) => {
+              setPendingFile(null);
+              replaceAudioUrl(null);
+              const cleaned = sanitizePlainText(txt);
+              if (!cleaned) return;
+              enterReviewWithText({ cleaned, type: "text" });
+            }}
+            onSelectFile={(f) => void extractFromFile(f)}
+            onOpenLesson={(item) => {
+              setActiveLessonId(item.id);
+              setMode("player");
+            }}
+            onDeleteLesson={handleDeleteLesson}
+          />
+        </div>
       )}
 
       {mode === "processing" && (

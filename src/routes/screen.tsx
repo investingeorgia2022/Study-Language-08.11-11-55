@@ -3,13 +3,14 @@ import { FeatureGate } from "@/components/lv/FeatureGate";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useRef, useState } from "react";
-import { Crop, ImageUp, Languages, Loader2, MonitorUp, Share2, Smartphone } from "lucide-react";
-import { AndroidSimulator } from "@/components/lv/AndroidSimulator";
+import { Crop, ImageUp, Languages, Loader2, MonitorUp, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { OcrReview, OCR_ERRORS } from "@/components/lv/OcrReview";
 import { ocrImages, translateText, type OcrResult } from "@/lib/ai.functions";
 import { canvasToDataUrl } from "@/lib/images";
+import { getActiveCourse, useCourseState } from "@/lib/courses";
+import { useActiveProfile } from "@/lib/profiles";
 import { useSettings } from "@/lib/settings";
 
 export const Route = createFileRoute("/screen")({
@@ -37,6 +38,10 @@ function ScreenPage() {
   const t = useT();
   const { lang: ui } = useUiLang();
   const settings = useSettings();
+  const activeProfile = useActiveProfile();
+  useCourseState();
+  const activeCourse = getActiveCourse(activeProfile.id);
+  const translateTarget = activeCourse?.explanationLang ?? settings.target;
   const ocr = useServerFn(ocrImages);
   const translate = useServerFn(translateText);
   const [shot, setShot] = useState<{ url: string; w: number; h: number; bmp: ImageBitmap } | null>(null);
@@ -120,7 +125,7 @@ function ScreenPage() {
   const doTranslate = async () => {
     if (!result) return;
     setBusy("tr");
-    const r = await translate({ data: { text: result.paragraphs.map((p) => p.text).join("\n\n").slice(0, 8000), target: settings.target } }).catch(() => ({ text: "", error: "unavailable" }));
+    const r = await translate({ data: { text: result.paragraphs.map((p) => p.text).join("\n\n").slice(0, 8000), target: translateTarget } }).catch(() => ({ text: "", error: "unavailable" }));
     setBusy(null);
     if (r.error || !r.text) toast.error(t("თარგმანი მიუწვდომელია. სცადე ხელახლა."));
     else setTranslation(r.text);
@@ -192,14 +197,6 @@ function ScreenPage() {
           <li>{t("დააჭირე „გაზიარება“ და აირჩიე LinguaVision — სურათი აქ გაიხსნება სათარგმნად.")}</li>
         </ol>
         <p className="mt-2 text-xs text-muted-foreground">{t("სურათი სერვერზე არ ინახება. გაზიარება მუშაობს მხოლოდ გამოქვეყნებულ, დაინსტალირებულ აპლიკაციაში.")}</p>
-      </section>
-
-      <section className="mt-6 rounded-3xl border border-dashed p-6">
-        <h2 className="flex items-center gap-2 font-display text-xl font-semibold"><Smartphone className="h-5 w-5 text-primary" /> {t("Android: მცურავი ღილაკი (სიმულაცია)")}</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          {t("ასე იმუშავებს მომავალი Android აპლიკაცია: შენი ცალსახა თანხმობით, პაუზისა და შეჩერების ღილაკებით. ფარული ჩაწერა არ იქნება. ქვემოთ — ინტერაქტიული სიმულატორი.")}
-        </p>
-        <div className="mt-4"><AndroidSimulator /></div>
       </section>
     </main>
   );

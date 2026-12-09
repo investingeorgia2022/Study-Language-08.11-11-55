@@ -5,6 +5,8 @@ import { ArrowRight, AudioLines, BarChart3, BookOpen, BookOpenText, Brain, Check
 import { Button } from "@/components/ui/button";
 import { CourseOnboardingBanner } from "@/components/lv/CourseOnboardingBanner";
 import { CourseSwitch } from "@/components/lv/CourseSwitch";
+import { COURSE_LANG_META, getActiveCourse, useCourseState } from "@/lib/courses";
+import { buildRouteSeoHead } from "@/lib/seo";
 import { today, useActiveProfile } from "@/lib/profiles";
 import { dailyGoals, level, streak, useProgress } from "@/lib/progress";
 import { loadHistory, useSettings } from "@/lib/settings";
@@ -13,16 +15,14 @@ import { useMyVocab } from "@/lib/vocab";
 const Hero3D = lazy(() => import("@/components/lv/Hero3D"));
 
 export const Route = createFileRoute("/")({
-  head: ({ match }) => ({
-    meta: [
-      { title: translate(match.context.uiLang, "LinguaVision — თარგმანი ყოველი სიტყვის ზემოთ") },
-      { name: "description", content: "Read Hebrew and English with the Georgian meaning of each word shown right above it." },
-      { property: "og:title", content: translate(match.context.uiLang, "LinguaVision — თარგმანი ყოველი სიტყვის ზემოთ") },
-      { property: "og:description", content: "Read Hebrew and English with the Georgian meaning of each word shown right above it." },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
-    ],
-  }),
+  head: ({ match }) =>
+    buildRouteSeoHead({
+      title: translate(match.context.uiLang, "LinguaVision — თარგმანი ყოველი სიტყვის ზემოთ"),
+      description:
+        "Learn Georgian, English, and Hebrew across all 6 directions with instant word-by-word translations, A1–B1 lessons, and spaced repetition.",
+      path: "/",
+      siteOrigin: match.context.siteOrigin,
+    }),
   component: Index,
 });
 
@@ -109,10 +109,17 @@ function DashboardCommandCenter() {
   const t = useT();
   const profile = useActiveProfile();
   const settings = useSettings();
+  useCourseState();
+  const activeCourse = getActiveCourse(profile.id);
   const progress = useProgress(profile.id);
   const vocab = useMyVocab(profile.id);
   const history = loadHistory();
 
+  const courseVocab = activeCourse
+    ? vocab.filter(
+        (v) => v.src === activeCourse.learningLang && v.target === activeCourse.explanationLang,
+      )
+    : vocab;
   const days = streak(progress.days);
   const lv = level(progress.xp);
   const goals = dailyGoals(progress);
@@ -123,7 +130,8 @@ function DashboardCommandCenter() {
     (sum, d) => sum + Object.values(d.acts).reduce((acc, n) => acc + (n ?? 0), 0),
     0,
   );
-  const knownCount = vocab.filter((v) => v.status === "known").length;
+  const knownCount = courseVocab.filter((v) => v.status === "known").length;
+  const activeExplain = activeCourse?.explanationLang ?? settings.target;
 
   const radius = 42;
   const circumference = 2 * Math.PI * radius;
@@ -131,9 +139,9 @@ function DashboardCommandCenter() {
 
   const quickActions = [
     { to: "/read" as const, label: "კითხვა", icon: BookOpen },
+    { to: "/lesson" as const, label: "გაკვეთილები", icon: Sparkles },
     { to: "/vocabulary" as const, label: "ლექსიკონი", icon: Library },
     { to: "/practice" as const, label: "პრაქტიკა", icon: Dumbbell },
-    { to: "/family" as const, label: "სტატისტიკა", icon: BarChart3 },
   ];
 
   return (
@@ -151,7 +159,7 @@ function DashboardCommandCenter() {
           <CourseSwitch />
           <span className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-border bg-secondary px-3 py-1.5 text-xs font-medium text-muted-foreground">
             <span>{t("ახსნა")}:</span>
-            <span className="text-primary font-semibold">{TARGET_LABEL[settings.target]}</span>
+            <span className="text-primary font-semibold">{TARGET_LABEL[activeExplain]}</span>
           </span>
           <Button asChild size="sm" variant="outline" className="min-h-10 rounded-xl px-3 sm:min-h-9">
             <Link to="/intelligence">
@@ -160,9 +168,9 @@ function DashboardCommandCenter() {
             </Link>
           </Button>
           <Button asChild size="sm" variant="outline" className="min-h-10 rounded-xl px-3 sm:min-h-9">
-            <Link to="/lesson">
-              <Sparkles className="h-3.5 w-3.5 text-primary" />
-              <span>{t("ცხოვრებიდან გაკვეთილამდე")}</span>
+            <Link to="/family">
+              <BarChart3 className="h-3.5 w-3.5 text-primary" />
+              <span>{t("სტატისტიკა")}</span>
             </Link>
           </Button>
           <Button asChild size="sm" variant="outline" className="min-h-10 rounded-xl px-3 sm:min-h-9">
@@ -223,7 +231,16 @@ function DashboardCommandCenter() {
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <StatCard icon={BookOpenText} label={t("ნასწავლი სიტყვები")} value={vocab.length} sub={knownCount > 0 ? `${knownCount} ${t("ვიცი")}` : undefined} />
+          <StatCard
+            icon={BookOpenText}
+            label={
+              activeCourse
+                ? `${t("ნასწავლი სიტყვები")} (${COURSE_LANG_META[activeCourse.learningLang].short})`
+                : t("ნასწავლი სიტყვები")
+            }
+            value={courseVocab.length}
+            sub={knownCount > 0 ? `${knownCount} ${t("ვიცი")}` : undefined}
+          />
           <StatCard icon={Clock} label={t("დღევანდელი დრო")} value={`${minsToday} ${t("წთ")}`} sub={`${t("დღის მიზანი")}: ${profile.dailyGoalMin} ${t("წთ")}`} />
           <StatCard icon={CheckCircle2} label={t("დასრულებული აქტივობები")} value={completedActivities} />
           <StatCard icon={Flame} label={t("სერია")} value={`${days} ${t("დღე")}`} accent={days > 0} />

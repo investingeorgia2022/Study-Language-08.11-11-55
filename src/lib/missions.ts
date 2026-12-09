@@ -21,7 +21,7 @@ export const MISSION_XP = 20;
 export type MissionUiLang = "ka" | "en" | "he";
 export type LocalizedText = Record<MissionUiLang, string>;
 export type MissionDomain = "daily_life" | "travel" | "work" | "study" | "social";
-export type MissionTargetLang = "he" | "en";
+export type MissionTargetLang = "he" | "en" | "ka";
 export type ChallengeTier = "supported" | "standard" | "independent";
 export type MissionType =
   | "interactive_dialogue"
@@ -1064,6 +1064,220 @@ export const SCENARIO_MISSIONS: MissionPublicSpec[] = [
       },
     },
     xpRules: { supported: 25, standard: 35, independent: 50 },
+  },
+  {
+    id: "tbilisi_bakery",
+    domain: "daily_life",
+    targetLang: "ka",
+    proficiencyBand: "A1–A2",
+    cefrMin: "A1",
+    estMinutes: 5,
+    missionType: "multi_step_scenario",
+    supportsDeterministic: true,
+    supportsAiCoaching: true,
+    supportsTtsListening: true,
+    prerequisite: null,
+    title: {
+      ka: "თონეში და კაფეში შეკვეთა ქართულად",
+      en: "Order at a Georgian Bakery & Café",
+      he: "הזמנה במאפייה ובית קפה בגיאורגית",
+    },
+    outcome: {
+      ka: "წაიკითხავ ქართულ დაფას, ზრდილობიანად შეუკვეთავ ცხელ პურს ან ხაჭაპურს სასმელთან ერთად და იკითხავ ჯამურ ფასს.",
+      en: "Read a Georgian bakery board, order warm bread or khachapuri politely, and ask for the bill.",
+      he: "לקרוא תפריט במאפייה גיאורגית, להזמין לחם חם או חצ׳פורי בנימוס ולבקש חשבון.",
+    },
+    scenarioContext: {
+      ka: "თბილისის უბნის თონე-კაფეში დგახარ. დახლთან ფასების დაფაა, მცხობელი კი გესალმება.",
+      en: "You are at a neighborhood Tbilisi bakery counter where fresh bread and coffee prices are listed.",
+      he: "אתם בדלפק של מאפייה שכונתית בטביליסי עם לוח מחירים בגיאורגית.",
+    },
+    learnerRole: { ka: "სტუმარი", en: "Customer", he: "לקוח/ה" },
+    partnerRole: { ka: "მცხობელი / გამყიდველი (სიმულაცია)", en: "Baker / Attendant (simulated)", he: "אופה / מוכר/ת (סימולציה)" },
+    safetyNote: {
+      ka: "უსაფრთხო სიმულაცია გამოგონილი ფასებით; ბარათის ან პირად მონაცემებს არ ითხოვს.",
+      en: "Safe simulated practice with fictional prices; never requests real payment or personal data.",
+      he: "סימולציה בטוחה עם מחירים לדוגמה; ללא צורך בפרטי תשלום אמיתיים.",
+    },
+    objectives: [
+      {
+        ka: "ამოიცანი ცხელი ხაჭაპურისა და უშაქრო ყავის ფასი მენიუდან.",
+        en: "Identify the prices of cheese bread and coffee from the Georgian menu.",
+        he: "לזהות את מחיר החצ׳פורי והקפה מהלוח הגיאורגי.",
+      },
+      {
+        ka: "შეუკვეთე ზრდილობიანად სიტყვებით „თუ შეიძლება / გთხოვთ“ და იკითხე რა ღირს.",
+        en: "Order politely using 'თუ შეიძლება' or 'გთხოვთ' and ask the price.",
+        he: "להזמין בנימוס עם 'თუ შეიძლება' ולשאול כמה זה עולה.",
+      },
+    ],
+    requiredSkills: ["reading", "pragmatic", "vocabulary"],
+    successCriteria: [
+      { ka: "მენიუდან ფასების სწორად გამოთვლა", en: "Accurate total price reading", he: "חישוב נכון של המחיר" },
+      { ka: "ქართული თავაზიანი შეკვეთის ჩამოყალიბება", en: "Polite Georgian order phrase", he: "הזמנה מנומסת בגיאורגית" },
+    ],
+    prepVocab: [
+      { word: "თუ შეიძლება", meaning: { ka: "თუ შეიძლება / გეთაყვა", en: "Please / Could I have", he: "אם אפשר / בבקשה" }, example: "თუ შეიძლება, ცხელი პური მომეცით." },
+      { word: "მადლობა", meaning: { ka: "მადლობა", en: "Thank you", he: "תודה" } },
+      { word: "რა ღირს", meaning: { ka: "რა ღირს?", en: "How much does it cost?", he: "כמה זה עולה?" } },
+      { word: "უშაქრო", meaning: { ka: "უშაქრო (შაქრის გარეშე)", en: "Without sugar", he: "ללא סוכר" } },
+    ],
+    steps: [
+      {
+        id: "bakery_read_board",
+        order: 1,
+        kind: "reading_check",
+        title: { ka: "ფასების დაფის წაკითხვა", en: "Read the Bakery Board", he: "קריאת לוח המאפייה" },
+        contextTitle: { ka: "თონის მენიუ", en: "Bakery Menu", he: "לוח המחירים" },
+        contextText: "დღის მენიუ:\n• თონის პური — 3 ლარი\n• იმერული ხაჭაპური — 8 ლარი\n• ყავა (შავი ან რძით) — 5 ლარი\nშენიშვნა: უშაქროდ მომზადება უფასოა.",
+        learnerAction: {
+          ka: "რა ეღირება ერთი იმერული ხაჭაპური და ერთი უშაქრო ყავა?",
+          en: "Calculate the total for 1 Imeruli khachapuri and 1 coffee without sugar.",
+          he: "כמה יעלו חצ׳פורי אימרולי אחד וקפה אחד ללא סוכר?",
+        },
+        expectedIntent: { ka: "მენიუს ფასების ჯამის გამოთვლა", en: "Compute correct item total", he: "חישוב מדויק של סך ההזמנה" },
+        accessibilityAlt: { ka: "სრული ქართული მენიუ ნათელი არჩევანით.", en: "Full Georgian menu text with structured choices.", he: "טקסט מלא בגיאורגית עם אפשרויות ברורות." },
+        choices: [
+          { id: "kb1", text: "8 ლარი · მხოლოდ პური და ყავა" },
+          { id: "kb2", text: "13 ლარი · ხაჭაპური და უშაქრო ყავა" },
+          { id: "kb3", text: "16 ლარი · ორი ხაჭაპური" },
+        ],
+        inputPlaceholder: { ka: "აირჩიე სწორი ვარიანტი", en: "Select the matching summary", he: "בחר את התשובה המתאימה" },
+      },
+      {
+        id: "bakery_place_order",
+        order: 2,
+        kind: "dialogue_turn",
+        title: { ka: "შეკვეთა და ფასის კითხვა", en: "Place Order & Ask Total", he: "הזמנה ובירור מחיר" },
+        contextTitle: { ka: "გამყიდველი გესალმება", en: "Baker greets you", he: "ברכת המוכרת" },
+        contextText: "დილა მშვიდობისა! რას ინებებთ დღეს?",
+        audioScript: "დილა მშვიდობისა! რას ინებებთ დღეს?",
+        learnerAction: {
+          ka: "უპასუხე ქართულად: ზრდილობიანად შეუკვეთე პური ან ხაჭაპური და ყავა/ჩაი, და ჰკითხე რა ღირს.",
+          en: "Reply in Georgian: politely order bread or khachapuri with coffee or tea, and ask how much it costs.",
+          he: "ענה/י בגיאורגית: הזמן/י בנימוס לחם או חצ׳פורי עם קפה או תה, ושאל/י כמה זה עולה.",
+        },
+        expectedIntent: { ka: "თავაზიანი შეკვეთა + ფასის კითხვა ქართულად", en: "Polite Georgian order and price question", he: "הזמנה מנומסת ושאלת מחיר בגיאורגית" },
+        accessibilityAlt: { ka: "წერითი ან ხმოვანი პასუხი ქართულად.", en: "Text or voice-transcript response in Georgian.", he: "תשובה בכתב או בהכתבה בגיאורגית." },
+        startersSupported: ["დილა მშვიდობისა! თუ შეიძლება, ერთი ხაჭაპური და უშაქრო ყავა მომეცით. რა ღირს სულ?"],
+        supportsVoiceTranscript: true,
+        supportsAiEval: true,
+        inputPlaceholder: { ka: "მაგ.: თუ შეიძლება, ცხელი პური და ყავა მომეცით, რა ღირს?", en: "e.g. თუ შეიძლება, ცხელი პური და ყავა მომეცით, რა ღირს?", he: "לדוגמה: თუ შეიძლება, ცხელი პური და ყავა მომეცით, რა ღირს?" },
+      },
+    ],
+    followUp: {
+      teacherScenePrompt: "Practice ordering baked goods and coffee politely in Georgian.",
+      practiceTab: "cloze",
+      summaryNote: {
+        ka: "შეინახე ქართული შეკვეთის ფრაზები და განაგრძე პრაქტიკა.",
+        en: "Save these Georgian ordering phrases to vocabulary and keep practicing.",
+        he: "שמרו את ביטויי ההזמנה בגיאורגית והמשיכו לתרגל.",
+      },
+    },
+    xpRules: { supported: 15, standard: 25, independent: 35 },
+  },
+  {
+    id: "tbilisi_transit",
+    domain: "travel",
+    targetLang: "ka",
+    proficiencyBand: "A1–B1",
+    cefrMin: "A1",
+    estMinutes: 6,
+    missionType: "reading_and_reply",
+    supportsDeterministic: true,
+    supportsAiCoaching: true,
+    supportsTtsListening: true,
+    prerequisite: null,
+    title: {
+      ka: "მეტროსა და ავტობუსის გაჩერების კითხვა",
+      en: "Tbilisi Transit Notice & Directions",
+      he: "הודעת תחבורה והכוונה בגיאורגית",
+    },
+    outcome: {
+      ka: "გაიგებ გაჩერების განცხადებას ქართულად და ზრდილობიანად იკითხავ მეტრომდე მისასვლელ გზას.",
+      en: "Read a Georgian transit notice and politely ask a station assistant for walking directions.",
+      he: "לקרוא הודעת תחבורה בגיאורגית ולשאול בנימוס איך להגיע לתחנת המטרו.",
+    },
+    scenarioContext: {
+      ka: "ქალაქის ცენტრში ხარ და გსურს მეტროს სადგურამდე სწორი გზის გაგება.",
+      en: "You are near a central avenue bus stop looking for the closest metro entrance.",
+      he: "אתם בתחנה מרכזית ומחפשים את הדרך הנכונה לכניסה למטרו.",
+    },
+    learnerRole: { ka: "მგზავრი", en: "Passenger", he: "נוסע/ת" },
+    partnerRole: { ka: "თანამშრომელი (სიმულაცია)", en: "Station helper (simulated)", he: "איש צוות בתחנה (סימולציה)" },
+    safetyNote: {
+      ka: "უსაფრთხო გამოგონილი მარშრუტი — მდებარეობის ნებართვას არ ითხოვს.",
+      en: "Safe fictional route — never requests real device location.",
+      he: "מסלול מדומה בטוח — ללא גישה למיקום האמיתי.",
+    },
+    objectives: [
+      { ka: "ამოიკითხე მარშრუტის შეცვლის ცნობა.", en: "Read a route update sign accurately.", he: "להבין הודעה על שינוי מסלול." },
+      { ka: "იკითხე გზა ზრდილობიანად სიტყვებით „უკაცრავად / საით / როგორ მივიდე“.", en: "Ask for directions politely in Georgian.", he: "לשאול בנימוס על הכיוון בגיאורגית." },
+    ],
+    requiredSkills: ["reading", "pragmatic"],
+    successCriteria: [
+      { ka: "განცხადებიდან სწორი გაჩერების დადგენა", en: "Identify correct stop change", he: "זיהוי התחנה הנכונה מההודעה" },
+      { ka: "გასაგები და თავაზიანი კითხვა ქართულად", en: "Clear Georgian direction question", he: "שאלת הכוונה ברורה בגיאורגית" },
+    ],
+    prepVocab: [
+      { word: "უკაცრავად", meaning: { ka: "უკაცრავად", en: "Excuse me", he: "סליחה" } },
+      { word: "სადგური", meaning: { ka: "სადგური", en: "Station", he: "תחנה" } },
+      { word: "პირდაპირ", meaning: { ka: "პირდაპირ", en: "Straight ahead", he: "ישר" } },
+      { word: "მარცხნივ", meaning: { ka: "მარცხნივ", en: "Left", he: "שמאלה" } },
+    ],
+    steps: [
+      {
+        id: "tbilisi_transit_notice",
+        order: 1,
+        kind: "reading_check",
+        title: { ka: "განცხადების წაკითხვა", en: "Check Route Notice", he: "בדיקת הודעת המסלול" },
+        contextTitle: { ka: "გაჩერების აბრა", en: "Stop Notice", he: "שלט בתחנה" },
+        contextText: "ყურადღება მგზავრებს:\n301 ავტობუსი დღეს გაჩერდება მეტრო თავისუფლების მოედანთან.\nმეტრო რუსთაველი დროებით იღებს მხოლოდ ქვეითად მისულ მგზავრებს (3 წუთი ფეხით).",
+        learnerAction: {
+          ka: "სად ჩერდება 301 ავტობუსი დღეს და როგორ მიხვალ მეტრო რუსთაველამდე?",
+          en: "Where does Bus 301 stop today and how can passengers reach Rustaveli metro?",
+          he: "איפה עוצר אוטובוס 301 היום ואיך מגיעים למטרו רוסתוולי?",
+        },
+        expectedIntent: { ka: "სწორი გაჩერების და ფეხით სავალი დროის გაგება", en: "Understand updated bus stop and walking access", he: "הבנת התחנה החדשה וההגעה ברגל" },
+        accessibilityAlt: { ka: "სრული ქართული ტექსტი არჩევანის ბარათებით.", en: "Full Georgian notice with clear choice cards.", he: "הודעה מלאה בגיאורגית עם כרטיסי בחירה." },
+        choices: [
+          { id: "kt1", text: "თავისუფლების მოედანთან · რუსთაველი ფეხით 3 წუთში" },
+          { id: "kt2", text: "სადგურის მოედანზე · რუსთაველი დაკეტილია" },
+          { id: "kt3", text: "მხოლოდ ღამის რეისით" },
+        ],
+        inputPlaceholder: { ka: "აირჩიე სწორი ვარიანტი", en: "Select the accurate summary", he: "בחר את התשובה הנכונה" },
+      },
+      {
+        id: "tbilisi_transit_ask",
+        order: 2,
+        kind: "dialogue_turn",
+        title: { ka: "გზის კითხვა ქართულად", en: "Ask for Directions", he: "בקשת הכוונה בגיאורגית" },
+        contextTitle: { ka: "მორიგეს შეკითხვა", en: "Helper asks", he: "איש הצוות שואל" },
+        contextText: "გამარჯობა! გიჭირთ გზის პოვნა? საით მიბრძანდებით?",
+        audioScript: "გამარჯობა! გიჭირთ გზის პოვნა? საით მიბრძანდებით?",
+        learnerAction: {
+          ka: "ჰკითხე ქართულად, როგორ მიხვიდე მეტრო რუსთაველამდე ან საით არის სადგური.",
+          en: "Ask politely in Georgian how to get to Rustaveli metro or where the station is.",
+          he: "שאל/י בנימוס בגיאורגית איך מגיעים למטרו רוסתוולי או איפה התחנה.",
+        },
+        expectedIntent: { ka: "თავაზიანი მიმართვა და სადგურის/გზის კითხვა", en: "Polite greeting and station direction question", he: "פנייה מנומסת ושאלת כיוון לתחנה" },
+        accessibilityAlt: { ka: "ტექსტური ან ხმოვანი პასუხი საყრდენი ფრაზით.", en: "Text or voice reply with optional phrase starter.", he: "מענה בכתב או בקול עם פתיח אופציונלי." },
+        startersSupported: ["უკაცრავად, როგორ მივიდე მეტრო რუსთაველამდე? პირდაპირ წავიდე?"],
+        supportsVoiceTranscript: true,
+        supportsAiEval: true,
+        inputPlaceholder: { ka: "მაგ.: უკაცრავად, საით არის მეტრო სადგური?", en: "e.g. უკაცრავად, საით არის მეტრო სადგური?", he: "לדוגמה: უკაცრავად, საით არის მეტრო სადგური?" },
+      },
+    ],
+    followUp: {
+      teacherScenePrompt: "Practice asking for street and metro directions politely in Georgian.",
+      practiceTab: "scramble",
+      summaryNote: {
+        ka: "ივარჯიშე მიმართულების სიტყვებზე ასოების აწყობით ან AI მასწავლებელთან.",
+        en: "Reinforce direction words in Scramble or continue with the AI Tutor.",
+        he: "חזקו מילות הכוונה בתרגול או המשיכו עם מורה ה-AI.",
+      },
+    },
+    xpRules: { supported: 15, standard: 25, independent: 35 },
   },
 ];
 

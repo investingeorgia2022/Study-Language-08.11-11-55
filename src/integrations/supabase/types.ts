@@ -1632,6 +1632,128 @@ export type Database = {
         }
         Relationships: []
       }
+      user_progress: {
+        Row: {
+          id: string
+          owner_id: string
+          profile_id: string
+          xp: number
+          days: Json
+          badges: Json
+          roots: Json
+          missions: Json
+          updated_at_ms: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          owner_id: string
+          profile_id?: string
+          xp?: number
+          days?: Json
+          badges?: Json
+          roots?: Json
+          missions?: Json
+          updated_at_ms?: number
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          owner_id?: string
+          profile_id?: string
+          xp?: number
+          days?: Json
+          badges?: Json
+          roots?: Json
+          missions?: Json
+          updated_at_ms?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      user_vocabulary: {
+        Row: {
+          id: string
+          owner_id: string
+          profile_id: string
+          item_id: string
+          word: string
+          lemma: string | null
+          meaning: string
+          ctx: string | null
+          pos: string | null
+          note: string | null
+          src: string
+          target: string
+          source: string
+          example: string | null
+          status: string
+          ef: number
+          interval_days: number
+          reps: number
+          due_at: number
+          created_at_ms: number
+          last_reviewed_at_ms: number | null
+          last_review_mode: string | null
+          last_confidence: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          owner_id: string
+          profile_id?: string
+          item_id: string
+          word: string
+          lemma?: string | null
+          meaning: string
+          ctx?: string | null
+          pos?: string | null
+          note?: string | null
+          src: string
+          target: string
+          source?: string
+          example?: string | null
+          status?: string
+          ef?: number
+          interval_days?: number
+          reps?: number
+          due_at: number
+          created_at_ms: number
+          last_reviewed_at_ms?: number | null
+          last_review_mode?: string | null
+          last_confidence?: string | null
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          owner_id?: string
+          profile_id?: string
+          item_id?: string
+          word?: string
+          lemma?: string | null
+          meaning?: string
+          ctx?: string | null
+          pos?: string | null
+          note?: string | null
+          src?: string
+          target?: string
+          source?: string
+          example?: string | null
+          status?: string
+          ef?: number
+          interval_days?: number
+          reps?: number
+          due_at?: number
+          created_at_ms?: number
+          last_reviewed_at_ms?: number | null
+          last_review_mode?: string | null
+          last_confidence?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -1698,6 +1820,22 @@ export type Database = {
           user_id: string
         }[]
       }
+      create_reading_circle: {
+        Args: { _display_name: string; _text: string; _title: string }
+        Returns: string
+      }
+      get_reading_circle_invite: {
+        Args: { _circle_id: string }
+        Returns: {
+          invite_code: string
+          invite_expires_at: string | null
+          invite_revoked_at: string | null
+        }[]
+      }
+      is_reading_circle_owner: {
+        Args: { _circle: string; _uid: string }
+        Returns: boolean
+      }
       join_reading_circle: {
         Args: { code: string; display_name: string }
         Returns: string
@@ -1718,6 +1856,21 @@ export type Database = {
         Returns: {
           access_count: number
           last_accessed_at: string
+        }[]
+      }
+      remove_reading_circle_member: {
+        Args: { _circle_id: string; _member_user_id: string }
+        Returns: undefined
+      }
+      revoke_reading_circle_invite: {
+        Args: { _circle_id: string }
+        Returns: undefined
+      }
+      rotate_reading_circle_invite: {
+        Args: { _circle_id: string; _expires_at?: string | null }
+        Returns: {
+          invite_code: string
+          invite_expires_at: string | null
         }[]
       }
     }

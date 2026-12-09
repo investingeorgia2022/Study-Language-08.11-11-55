@@ -1,6 +1,7 @@
 // Personal vocabulary with SM-2 spaced repetition, saved in this browser.
 import { useSyncExternalStore } from "react";
 import { recordLearningEvent } from "./intelligence";
+import { queueCloudVocabDelete, scheduleLearningCloudPush } from "./learning-sync";
 import { bump, getActiveProfile } from "./profiles";
 import type { Lang } from "./text";
 
@@ -38,11 +39,16 @@ function load() {
   loaded = true;
   try { items = JSON.parse(localStorage.getItem(KEY) ?? "[]") as VocabEntry[]; } catch { items = []; }
 }
-function commit(next: VocabEntry[]) { items = next; localStorage.setItem(KEY, JSON.stringify(items)); subs.forEach((f) => f()); }
+function commit(next: VocabEntry[], push = true) {
+  items = next;
+  if (typeof window !== "undefined") localStorage.setItem(KEY, JSON.stringify(items));
+  subs.forEach((f) => f());
+  if (push) scheduleLearningCloudPush();
+}
 export function getVocab() { load(); return items; }
 export function subscribeVocab(f: () => void) { subs.add(f); return () => subs.delete(f); }
 /** Replace everything (used by cloud sync). */
-export function replaceVocab(next: VocabEntry[]) { load(); commit(next); }
+export function replaceVocab(next: VocabEntry[]) { load(); commit(next, false); }
 /** Union of two word lists; for the same word of the same profile the more practised copy wins. */
 export function mergeVocab(a: VocabEntry[], b: VocabEntry[]): VocabEntry[] {
   const out = new Map<string, VocabEntry>();
@@ -82,7 +88,11 @@ export function addWord(e: Omit<VocabEntry, "status" | "ef" | "interval" | "reps
   return true;
 }
 export function updateWord(id: string, patch: Partial<VocabEntry>) { commit(getVocab().map((v) => (v.id === id && mine(v, getActiveProfile().id) ? { ...v, ...patch } : v))); }
-export function removeWord(id: string) { commit(getVocab().filter((v) => !(v.id === id && mine(v, getActiveProfile().id)))); }
+export function removeWord(id: string) {
+  const pid = getActiveProfile().id;
+  commit(getVocab().filter((v) => !(v.id === id && mine(v, pid))), false);
+  queueCloudVocabDelete(pid, id);
+}
 
 const DAY = 86_400_000;
 /** SM-2: quality 0–5. Returns the updated scheduling fields. */

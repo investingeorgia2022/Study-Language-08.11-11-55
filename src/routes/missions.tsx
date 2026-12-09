@@ -56,6 +56,7 @@ import {
   missionStart,
   missionSubmitStep,
 } from "@/lib/missions.functions";
+import { buildRouteSeoHead } from "@/lib/seo";
 import { useActiveProfile } from "@/lib/profiles";
 import { completeMission, earn, useProgress } from "@/lib/progress";
 import { useSettings } from "@/lib/settings";
@@ -68,27 +69,14 @@ export const Route = createFileRoute("/missions")({
       tab: fallback(z.string(), "").default(""),
     }),
   ),
-  head: ({ match }) => ({
-    meta: [
-      { title: translate(match.context.uiLang, "მისიები — LinguaVision") },
-      {
-        name: "description",
-        content:
-          "Real-world language missions in Hebrew and English: practical scenario simulations and weekly photo-scan challenges.",
-      },
-      {
-        property: "og:title",
-        content: translate(match.context.uiLang, "მისიები — LinguaVision"),
-      },
-      {
-        property: "og:description",
-        content:
-          "Practice real-life Hebrew and English tasks—ordering, transit, clinic bookings, study coordination, and photo-scan missions.",
-      },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
-    ],
-  }),
+  head: ({ match }) =>
+    buildRouteSeoHead({
+      title: translate(match.context.uiLang, "მისიები — LinguaVision"),
+      description:
+        "Real-world language missions in Georgian, English, and Hebrew: practical scenario simulations and weekly photo-scan challenges.",
+      path: "/missions",
+      siteOrigin: match.context.siteOrigin,
+    }),
   component: MissionsPage,
 });
 

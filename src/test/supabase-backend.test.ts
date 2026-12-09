@@ -40,6 +40,8 @@ const EXPECTED_TABLES = [
   "passport_share_access_logs",
   "user_preferences",
   "learning_courses",
+  "user_vocabulary",
+  "user_progress",
 ] as const;
 
 describe("Standalone Supabase Backend Package & Decoupling", () => {
@@ -50,7 +52,7 @@ describe("Standalone Supabase Backend Package & Decoupling", () => {
     vi.restoreAllMocks();
   });
 
-  it("includes an ordered 14-file PostgreSQL 17 migration package covering all 36 tables with RLS, revocations, buckets, and extensions", () => {
+  it("includes an ordered 17-file PostgreSQL 17 migration package covering all 38 tables with RLS, revocations, buckets, and extensions", () => {
     const migDir = resolve(process.cwd(), "supabase/migrations");
     expect(existsSync(migDir)).toBe(true);
 
@@ -70,6 +72,9 @@ describe("Standalone Supabase Backend Package & Decoupling", () => {
       "20260101001100_harden_mission_rewards.sql",
       "20260101001200_verified_language_passport.sql",
       "20260101001300_multi_course_foundation.sql",
+      "20260101001400_security_hardening.sql",
+      "20260101001500_reading_circles_hardening.sql",
+      "20260101001600_user_vocab_and_progress_sync.sql",
     ]);
 
     const combinedSql = files

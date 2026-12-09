@@ -1,10 +1,12 @@
 // XP, daily streak, goals and badges per profile, saved in this browser.
 import { useSyncExternalStore } from "react";
+import { scheduleLearningCloudPush } from "./learning-sync";
 
 export type Activity = "quiz" | "scramble" | "cloze" | "pronounce" | "roots" | "alphabet" | "coach" | "write" | "mission" | "exchange" | "chat" | "correct" | "walk" | "read" | "lesson";
 /** roots = verified root families explored (for the root tree); missions = mission id → day it was last completed. */
 export type ProgressState = { xp: number; days: Record<string, { xp: number; acts: Partial<Record<Activity, number>> }>; badges: string[]; roots?: string[]; missions?: Record<string, string> };
-type Store = Record<string, ProgressState>;
+export type ProgressStore = Record<string, ProgressState>;
+type Store = ProgressStore;
 const KEY = "lv.progress";
 const EMPTY: ProgressState = { xp: 0, days: {}, badges: [] };
 let store: Store = {};
@@ -65,6 +67,60 @@ function load() {
   try { store = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Store; } catch { store = {}; }
 }
 export function getProgress(pid: string): ProgressState { load(); return store[pid] ?? EMPTY; }
+export function getAllProgressStore(): Store { load(); return store; }
+
+export function mergeProgressStates(a: ProgressState, b: ProgressState): ProgressState {
+  const days: ProgressState["days"] = {};
+  const dayKeys = new Set([...Object.keys(a.days ?? {}), ...Object.keys(b.days ?? {})]);
+  for (const k of dayKeys) {
+    const da = a.days?.[k];
+    const db = b.days?.[k];
+    const acts: Partial<Record<Activity, number>> = {};
+    const actKeys = new Set([...Object.keys(da?.acts ?? {}), ...Object.keys(db?.acts ?? {})]);
+    for (const act of actKeys) {
+      acts[act as Activity] = Math.max(da?.acts?.[act as Activity] ?? 0, db?.acts?.[act as Activity] ?? 0);
+    }
+    days[k] = { xp: Math.max(da?.xp ?? 0, db?.xp ?? 0), acts };
+  }
+  const daysXp = Object.values(days).reduce((sum, d) => sum + (d.xp ?? 0), 0);
+  const badges = [...new Set([...(a.badges ?? []), ...(b.badges ?? [])])];
+  const roots = [...new Set([...(a.roots ?? []), ...(b.roots ?? [])])];
+  const missions: Record<string, string> = {};
+  for (const mId of new Set([...Object.keys(a.missions ?? {}), ...Object.keys(b.missions ?? {})])) {
+    const ma = a.missions?.[mId];
+    const mb = b.missions?.[mId];
+    missions[mId] = ma && mb ? (ma >= mb ? ma : mb) : (ma ?? mb)!;
+  }
+  const merged: ProgressState = {
+    xp: Math.max(a.xp ?? 0, b.xp ?? 0, daysXp),
+    days,
+    badges,
+    ...(roots.length ? { roots } : {}),
+    ...(Object.keys(missions).length ? { missions } : {}),
+  };
+  const unlocked = BADGES.filter((badge) => !merged.badges.includes(badge.id) && badge.test(merged)).map((badge) => badge.id);
+  if (unlocked.length) merged.badges = [...merged.badges, ...unlocked];
+  return merged;
+}
+
+export function mergeProgressStore(localStore: Store, remoteStore: Store): Store {
+  const merged: Store = {};
+  for (const pid of new Set([...Object.keys(localStore), ...Object.keys(remoteStore)])) {
+    const la = localStore[pid];
+    const rb = remoteStore[pid];
+    merged[pid] = la && rb ? mergeProgressStates(la, rb) : (la ?? rb ?? EMPTY);
+  }
+  return merged;
+}
+
+export function replaceProgressStore(next: Store) {
+  load();
+  store = next;
+  if (typeof window !== "undefined") {
+    localStorage.setItem(KEY, JSON.stringify(store));
+  }
+  subs.forEach((f) => f());
+}
 
 /** Pure reducer: add XP for an activity and unlock any newly earned badges. */
 export function applyXp(s: ProgressState, act: Activity, xp: number, now = Date.now()): { next: ProgressState; unlocked: string[] } {
@@ -82,8 +138,11 @@ export function earn(pid: string, act: Activity, xp: number): string[] {
 }
 function patch(pid: string, next: ProgressState) {
   store = { ...store, [pid]: next };
-  localStorage.setItem(KEY, JSON.stringify(store));
+  if (typeof window !== "undefined") {
+    localStorage.setItem(KEY, JSON.stringify(store));
+  }
   subs.forEach((f) => f());
+  scheduleLearningCloudPush();
 }
 /** Remember a root family the learner explored, so the root tree can grow a branch for it. */
 export function learnRoot(pid: string, letters: string) {

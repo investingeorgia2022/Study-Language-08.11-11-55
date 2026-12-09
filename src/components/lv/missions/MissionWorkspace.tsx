@@ -94,7 +94,7 @@ export function MissionWorkspace({
 
   const ttsAvailable = canSpeak() && !preferNoAudio && Boolean(activeStep.audioScript);
   const micAvailable = canListen() && !preferNoMic && Boolean(activeStep.supportsVoiceTranscript);
-  const speechLang = mission.targetLang === "he" ? "he-IL" : "en-US";
+  const speechLang = mission.targetLang === "he" ? "he-IL" : mission.targetLang === "en" ? "en-US" : "ka-GE";
 
   const toggleVoiceInput = () => {
     if (listening) {

@@ -195,7 +195,7 @@ export function MissionDiscovery({
 
           {domainFilter !== "photo_scan" && (
             <div role="group" aria-label={t("სამიზნე ენა")} className="flex items-center gap-1.5">
-              {(["all", "he", "en"] as const).map((code) => (
+              {(["all", "he", "en", "ka"] as const).map((code) => (
                 <button
                   key={code}
                   type="button"

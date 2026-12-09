@@ -8,16 +8,24 @@ import type { DeckCard } from "@/lib/hebrew";
 import { makeChoice, makeCloze, scramble, shuffle, similarity } from "@/lib/practice";
 import { getActiveProfile } from "@/lib/profiles";
 import type { Activity } from "@/lib/progress";
-import { canListen, canSpeak, listenOnce, speak } from "@/lib/speech";
+import { canListen, canSpeak, listenOnce } from "@/lib/speech";
+import type { Lang } from "@/lib/text";
 import { sayWord } from "@/lib/voice";
 import { cn } from "@/lib/utils";
 import { Confetti } from "./Hud";
 
-export type ExerciseProps = { deck: DeckCard[]; onEarn: (act: Activity, xp: number) => void };
+export type ExerciseProps = {
+  deck: DeckCard[];
+  onEarn: (act: Activity, xp: number) => void;
+  learningLang?: Lang;
+  explanationLang?: Lang;
+};
 type Ctx = { item: DeckCard; hit: () => void; next: () => void };
 const ROUND = 8;
 /** A spoken word counts as correct from this similarity score (0–100). */
 export const PASS_SCORE = 80;
+const VOICE_LOCALE: Record<Lang, string> = { he: "he-IL", en: "en-US", ka: "ka-GE" };
+const LANG_DISPLAY: Record<Lang, string> = { ka: "ქართული", en: "English", he: "עברית" };
 
 function Round({ pool, children }: { pool: DeckCard[]; children: (c: Ctx) => ReactNode }) {
   const t = useT();
@@ -50,11 +58,11 @@ function Round({ pool, children }: { pool: DeckCard[]; children: (c: Ctx) => Rea
   );
 }
 
-function SpeakBtn({ text, label }: { text: string; label?: string }) {
+function SpeakBtn({ text, lang = "he-IL", label }: { text: string; lang?: string; label?: string }) {
   const t = useT();
   label ??= t("მოსმენა");
   if (!canSpeak()) return null;
-  return <Button type="button" size="icon" variant="ghost" className="rounded-full" aria-label={label} onClick={() => void sayWord(text)}><Volume2 /></Button>;
+  return <Button type="button" size="icon" variant="ghost" className="rounded-full" aria-label={label} onClick={() => void sayWord(text, lang)}><Volume2 /></Button>;
 }
 function Verdict({ ok, children }: { ok: boolean; children: ReactNode }) {
   return (
@@ -78,28 +86,43 @@ function optionClass(picked: string | null, option: string, answer: string) {
 }
 
 // ---- 1. Quiz: four possible answers ----
-export function Quiz({ deck, onEarn }: ExerciseProps) {
+export function Quiz({ deck, onEarn, learningLang = "he", explanationLang = "ka" }: ExerciseProps) {
   const t = useT();
   const [reverse, setReverse] = useState(false);
   const cards = useMemo(() => deck.map((c) => ({ word: c.pointed, meaning: c.meaning })), [deck]);
+  const forwardLabel =
+    learningLang === "he" && explanationLang === "ka"
+      ? t("עברית → ქართული")
+      : `${t(LANG_DISPLAY[learningLang])} → ${t(LANG_DISPLAY[explanationLang])}`;
+  const reverseLabel =
+    learningLang === "he" && explanationLang === "ka"
+      ? t("ქართული → עברית")
+      : `${t(LANG_DISPLAY[explanationLang])} → ${t(LANG_DISPLAY[learningLang])}`;
   return (
     <div>
       <div className="mb-4 inline-flex rounded-full border border-border/70 bg-background-alt/80 p-1 text-sm">
         {[false, true].map((r) => (
           <button key={String(r)} type="button" aria-pressed={reverse === r} onClick={() => setReverse(r)} className={cn("rounded-full px-3.5 py-1.5 transition-colors", reverse === r ? "bg-gold text-primary-foreground shadow-glow" : "text-muted-foreground hover:text-foreground")}>
-            {r ? t("ქართული → עברית") : t("עברית → ქართული")}
+            {r ? reverseLabel : forwardLabel}
           </button>
         ))}
       </div>
-      <Round pool={deck}>{(c) => <QuizCard key={String(reverse)} {...c} cards={cards} reverse={reverse} onEarn={onEarn} />}</Round>
+      <Round pool={deck}>{(c) => <QuizCard key={String(reverse)} {...c} cards={cards} reverse={reverse} learningLang={learningLang} onEarn={onEarn} />}</Round>
     </div>
   );
 }
-function QuizCard({ item, hit, next, cards, reverse, onEarn }: Ctx & { cards: { word: string; meaning: string }[]; reverse: boolean; onEarn: ExerciseProps["onEarn"] }) {
+function QuizCard({ item, hit, next, cards, reverse, learningLang, onEarn }: Ctx & { cards: { word: string; meaning: string }[]; reverse: boolean; learningLang: Lang; onEarn: ExerciseProps["onEarn"] }) {
   const t = useT();
   const [q] = useState(() => makeChoice({ word: item.pointed, meaning: item.meaning }, cards, reverse));
   const [picked, setPicked] = useState<string | null>(null);
   const startedAt = useRef(Date.now());
+  const wordDir = learningLang === "he" ? "rtl" : "ltr";
+  const reverseQuestion =
+    learningLang === "he"
+      ? t("რომელია ეს სიტყვა ებრაულად?")
+      : learningLang === "en"
+        ? t("რომელია ეს სიტყვა ინგლისურად?")
+        : t("რომელია ეს სიტყვა ქართულად?");
   const pick = (o: string) => {
     if (picked) return;
     setPicked(o);
@@ -108,7 +131,7 @@ function QuizCard({ item, hit, next, cards, reverse, onEarn }: Ctx & { cards: { 
     onEarn("quiz", ok ? 10 : 0);
     recordLearningEvent({
       profileId: getActiveProfile().id,
-      targetLang: "he",
+      targetLang: learningLang,
       skill: "vocabulary",
       eventKind: "attempt",
       source: "practice",
@@ -127,14 +150,14 @@ function QuizCard({ item, hit, next, cards, reverse, onEarn }: Ctx & { cards: { 
   };
   return (
     <div>
-      <p className="text-sm text-muted-foreground">{reverse ? t("რომელია ეს სიტყვა ებრაულად?") : t("რას ნიშნავს ეს სიტყვა?")}</p>
+      <p className="text-sm text-muted-foreground">{reverse ? reverseQuestion : t("რას ნიშნავს ეს სიტყვა?")}</p>
       <div className="mt-2 flex items-center justify-center gap-2 py-4">
-        <p dir="auto" data-testid="quiz-prompt" className={cn("text-center font-bold", reverse ? "text-3xl" : "font-read text-6xl")}>{q.prompt}</p>
-        {!reverse && <SpeakBtn text={item.word} />}
+        <p dir={reverse ? "auto" : wordDir} data-testid="quiz-prompt" className={cn("text-center font-bold", reverse ? "text-3xl" : learningLang === "he" ? "font-read text-6xl" : "font-read text-4xl sm:text-5xl")}>{q.prompt}</p>
+        {!reverse && <SpeakBtn text={item.word} lang={VOICE_LOCALE[learningLang]} />}
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {q.options.map((o) => (
-          <button key={o} type="button" dir="auto" disabled={picked !== null} aria-label={o} data-correct={o === q.answer} onClick={() => pick(o)} className={cn(optionClass(picked, o, q.answer), reverse && "font-read text-3xl")}>{o}</button>
+          <button key={o} type="button" dir={reverse ? wordDir : "auto"} disabled={picked !== null} aria-label={o} data-correct={o === q.answer} onClick={() => pick(o)} className={cn(optionClass(picked, o, q.answer), reverse && (learningLang === "he" ? "font-read text-3xl" : "font-read text-2xl"))}>{o}</button>
         ))}
       </div>
       {picked && <Verdict ok={picked === q.answer}>{picked === q.answer ? t("სწორია! +10 XP") : <>{t("სწორი პასუხი:")} <b dir="auto">{q.answer}</b></>}</Verdict>}
@@ -144,16 +167,17 @@ function QuizCard({ item, hit, next, cards, reverse, onEarn }: Ctx & { cards: { 
 }
 
 // ---- 2. Word scramble ----
-export function Scramble({ deck, onEarn }: ExerciseProps) {
-  return <Round pool={deck}>{(c) => <ScrambleCard {...c} onEarn={onEarn} />}</Round>;
+export function Scramble({ deck, onEarn, learningLang = "he" }: ExerciseProps) {
+  return <Round pool={deck}>{(c) => <ScrambleCard {...c} learningLang={learningLang} onEarn={onEarn} />}</Round>;
 }
-function ScrambleCard({ item, hit, next, onEarn }: Ctx & { onEarn: ExerciseProps["onEarn"] }) {
+function ScrambleCard({ item, hit, next, learningLang, onEarn }: Ctx & { learningLang: Lang; onEarn: ExerciseProps["onEarn"] }) {
   const t = useT();
   const [tiles] = useState(() => scramble(item.word));
   const [order, setOrder] = useState<number[]>([]);
   const [state, setState] = useState<"play" | "ok" | "bad" | "shown">("play");
   const retries = useRef(0);
   const startedAt = useRef(Date.now());
+  const wordDir = learningLang === "he" ? "rtl" : "ltr";
   const place = (i: number) => {
     if (state !== "play" || order.includes(i)) return;
     const nextOrder = [...order, i];
@@ -165,7 +189,7 @@ function ScrambleCard({ item, hit, next, onEarn }: Ctx & { onEarn: ExerciseProps
       onEarn("scramble", 15);
       recordLearningEvent({
         profileId: getActiveProfile().id,
-        targetLang: "he",
+        targetLang: learningLang,
         skill: "vocabulary",
         eventKind: "attempt",
         source: "practice",
@@ -186,7 +210,7 @@ function ScrambleCard({ item, hit, next, onEarn }: Ctx & { onEarn: ExerciseProps
       setState("bad");
       recordLearningEvent({
         profileId: getActiveProfile().id,
-        targetLang: "he",
+        targetLang: learningLang,
         skill: "vocabulary",
         eventKind: "attempt",
         source: "practice",
@@ -209,7 +233,7 @@ function ScrambleCard({ item, hit, next, onEarn }: Ctx & { onEarn: ExerciseProps
     setState("shown");
     recordLearningEvent({
       profileId: getActiveProfile().id,
-      targetLang: "he",
+      targetLang: learningLang,
       skill: "vocabulary",
       eventKind: "attempt",
       source: "practice",
@@ -223,9 +247,13 @@ function ScrambleCard({ item, hit, next, onEarn }: Ctx & { onEarn: ExerciseProps
   const finished = state === "ok" || state === "shown";
   return (
     <div>
-      <p className="text-sm text-muted-foreground">{t("ააწყვე ებრაული სიტყვა ასოებისგან (მარჯვნიდან მარცხნივ):")}</p>
+      <p className="text-sm text-muted-foreground">
+        {learningLang === "he"
+          ? t("ააწყვე ებრაული სიტყვა ასოებისგან (მარჯვნიდან მარცხნივ):")
+          : t("ააწყვე სიტყვა ასოებისგან:")}
+      </p>
       <p className="mt-2 text-center text-2xl font-bold">{item.meaning}</p>
-      <div dir="rtl" data-testid="scramble-answer" className={cn("mt-5 flex min-h-16 flex-wrap items-center justify-center gap-2 rounded-2xl border border-dashed border-border/80 bg-background-alt/60 p-3", state === "ok" && "animate-pop border-verified bg-verified/10", state === "bad" && "animate-shake border-destructive bg-destructive/10")}>
+      <div dir={wordDir} data-testid="scramble-answer" className={cn("mt-5 flex min-h-16 flex-wrap items-center justify-center gap-2 rounded-2xl border border-dashed border-border/80 bg-background-alt/60 p-3", state === "ok" && "animate-pop border-verified bg-verified/10", state === "bad" && "animate-shake border-destructive bg-destructive/10")}>
         {state === "shown"
           ? <span className="font-read text-4xl">{item.pointed}</span>
           : order.map((n, pos) => (
@@ -233,17 +261,17 @@ function ScrambleCard({ item, hit, next, onEarn }: Ctx & { onEarn: ExerciseProps
           ))}
         {state === "play" && order.length === 0 && <span className="text-sm text-muted-foreground">{t("დააჭირე ასოებს")}</span>}
       </div>
-      <div dir="rtl" className="mt-4 flex flex-wrap justify-center gap-2">
+      <div dir={wordDir} className="mt-4 flex flex-wrap justify-center gap-2">
         {tiles.map((ch, i) => (
           <button key={i} type="button" data-testid="tile" data-letter={ch} disabled={order.includes(i) || state !== "play"} onClick={() => place(i)} className="press grid h-14 w-14 place-items-center rounded-2xl luxury-surface font-read text-4xl hover:border-primary/40 disabled:opacity-25">{ch}</button>
         ))}
       </div>
-      {state === "ok" && <Verdict ok>{t("სწორია! +15 XP —")} <span dir="rtl" className="font-read text-lg">{item.pointed}</span></Verdict>}
+      {state === "ok" && <Verdict ok>{t("სწორია! +15 XP —")} <span dir={wordDir} className="font-read text-lg">{item.pointed}</span></Verdict>}
       {state === "bad" && <Verdict ok={false}>{t("ჯერ არა — სცადე ხელახლა.")}</Verdict>}
       <div className="mt-4 flex flex-wrap gap-2">
         {!finished && <Button variant="outline" className="rounded-full" onClick={clear} disabled={order.length === 0}><Eraser /> {t("გასუფთავება")}</Button>}
         {!finished && <Button variant="ghost" className="rounded-full" onClick={revealAnswer}><Eye /> {t("პასუხის ჩვენება")}</Button>}
-        {finished && <SpeakBtn text={item.word} />}
+        {finished && <SpeakBtn text={item.word} lang={VOICE_LOCALE[learningLang]} />}
         {finished && <Button className="rounded-full bg-gold" onClick={next}>{t("შემდეგი")} <ArrowRight className="rtl:-scale-x-100" /></Button>}
       </div>
     </div>
@@ -251,18 +279,19 @@ function ScrambleCard({ item, hit, next, onEarn }: Ctx & { onEarn: ExerciseProps
 }
 
 // ---- 3. Cloze: the missing word in a sentence ----
-export function Cloze({ deck, onEarn }: ExerciseProps) {
+export function Cloze({ deck, onEarn, learningLang = "he" }: ExerciseProps) {
   const pool = useMemo(() => deck.filter((c) => makeCloze(c) !== null), [deck]);
   const cards = useMemo(() => pool.map((c) => ({ word: c.word, meaning: c.meaning })), [pool]);
-  return <Round pool={pool}>{(c) => <ClozeCard {...c} cards={cards} onEarn={onEarn} />}</Round>;
+  return <Round pool={pool}>{(c) => <ClozeCard {...c} cards={cards} learningLang={learningLang} onEarn={onEarn} />}</Round>;
 }
-function ClozeCard({ item, hit, next, cards, onEarn }: Ctx & { cards: { word: string; meaning: string }[]; onEarn: ExerciseProps["onEarn"] }) {
+function ClozeCard({ item, hit, next, cards, learningLang, onEarn }: Ctx & { cards: { word: string; meaning: string }[]; learningLang: Lang; onEarn: ExerciseProps["onEarn"] }) {
   const t = useT();
   const [q] = useState(() => makeChoice({ word: item.word, meaning: item.meaning }, cards, true));
   const [picked, setPicked] = useState<string | null>(null);
   const startedAt = useRef(Date.now());
   const gap = makeCloze(item);
   if (!gap) return null;
+  const wordDir = learningLang === "he" ? "rtl" : "ltr";
   const pick = (o: string) => {
     if (picked) return;
     setPicked(o);
@@ -271,7 +300,7 @@ function ClozeCard({ item, hit, next, cards, onEarn }: Ctx & { cards: { word: st
     onEarn("cloze", ok ? 10 : 0);
     recordLearningEvent({
       profileId: getActiveProfile().id,
-      targetLang: "he",
+      targetLang: learningLang,
       skill: "grammar",
       eventKind: "transfer",
       source: "practice",
@@ -292,7 +321,7 @@ function ClozeCard({ item, hit, next, cards, onEarn }: Ctx & { cards: { word: st
   return (
     <div>
       <p className="text-sm text-muted-foreground">{t("რომელი სიტყვა აკლია წინადადებას?")}</p>
-      <p dir="rtl" data-testid="cloze-sentence" className="mt-4 text-center font-read text-3xl leading-relaxed md:text-4xl">
+      <p dir={wordDir} data-testid="cloze-sentence" className={cn("mt-4 text-center font-read leading-relaxed", learningLang === "he" ? "text-3xl md:text-4xl" : "text-2xl md:text-3xl")}>
         {gap.before}
         <span className={cn("mx-1 inline-block min-w-20 rounded-lg border-b-2 px-2", picked === q.answer ? "animate-pop border-verified text-verified" : "border-primary text-primary")}>{picked ? q.answer : "\u00A0"}</span>
         {gap.after}
@@ -300,10 +329,10 @@ function ClozeCard({ item, hit, next, cards, onEarn }: Ctx & { cards: { word: st
       {item.exampleKa && <p className="mt-2 text-center text-muted-foreground">{item.exampleKa}</p>}
       <div className="mt-5 grid grid-cols-2 gap-3">
         {q.options.map((o) => (
-          <button key={o} type="button" dir="rtl" disabled={picked !== null} data-correct={o === q.answer} onClick={() => pick(o)} className={cn(optionClass(picked, o, q.answer), "font-read text-2xl")}>{o}</button>
+          <button key={o} type="button" dir={wordDir} disabled={picked !== null} data-correct={o === q.answer} onClick={() => pick(o)} className={cn(optionClass(picked, o, q.answer), "font-read text-2xl")}>{o}</button>
         ))}
       </div>
-      {picked && <Verdict ok={picked === q.answer}>{picked === q.answer ? t("სწორია! +10 XP") : <>{t("სწორი სიტყვა:")} <b dir="rtl" className="font-read text-lg">{q.answer}</b> — {item.meaning}</>}</Verdict>}
+      {picked && <Verdict ok={picked === q.answer}>{picked === q.answer ? t("სწორია! +10 XP") : <>{t("სწორი სიტყვა:")} <b dir={wordDir} className="font-read text-lg">{q.answer}</b> — {item.meaning}</>}</Verdict>}
       {picked && <NextBtn onClick={next} />}
     </div>
   );
@@ -317,29 +346,31 @@ const MIC_ERRORS: Record<string, string> = {
   "audio-capture": "მიკროფონი ვერ მოიძებნა.",
   network: "ხმის ამოცნობას ინტერნეტი სჭირდება.",
 };
-export function Pronounce({ deck, onEarn }: ExerciseProps) {
+export function Pronounce({ deck, onEarn, learningLang = "he" }: ExerciseProps) {
   const t = useT();
   if (!canListen()) {
     return <p className="rounded-2xl bg-secondary p-4 text-sm">{t("ეს ბრაუზერი ხმის ამოცნობას არ უჭერს მხარს. გამოთქმის ტრენერი მუშაობს Chrome-ში, Edge-სა და Safari-ში.")}</p>;
   }
   return (
     <div>
-      <Round pool={deck}>{(c) => <PronounceCard {...c} onEarn={onEarn} />}</Round>
+      <Round pool={deck}>{(c) => <PronounceCard {...c} learningLang={learningLang} onEarn={onEarn} />}</Round>
       <p className="mt-4 text-xs text-muted-foreground">{t("ხმას ამუშავებს შენი ბრაუზერის ხმის ამოცნობის სერვისი; ჩანაწერს LinguaVision არ ინახავს.")}</p>
     </div>
   );
 }
-function PronounceCard({ item, hit, next, onEarn }: Ctx & { onEarn: ExerciseProps["onEarn"] }) {
+function PronounceCard({ item, hit, next, learningLang, onEarn }: Ctx & { learningLang: Lang; onEarn: ExerciseProps["onEarn"] }) {
   const t = useT();
   const [listening, setListening] = useState(false);
   const [result, setResult] = useState<{ score: number; heard: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const stop = useRef<(() => void) | null>(null);
   const passed = useRef(false);
+  const wordDir = learningLang === "he" ? "rtl" : "ltr";
+  const locale = VOICE_LOCALE[learningLang];
   useEffect(() => () => stop.current?.(), []);
   const start = () => {
     setError(null); setResult(null); setListening(true);
-    stop.current = listenOnce("he-IL", (r) => {
+    stop.current = listenOnce(locale, (r) => {
       setListening(false);
       if ("error" in r) { if (r.error !== "aborted") setError(t(MIC_ERRORS[r.error] ?? "ხმის ამოცნობა ვერ მოხერხდა. სცადე ხელახლა.")); return; }
       const best = r.heard.map((heard) => ({ heard, score: similarity(heard, item.word) })).sort((a, b) => b.score - a.score)[0];
@@ -348,7 +379,7 @@ function PronounceCard({ item, hit, next, onEarn }: Ctx & { onEarn: ExerciseProp
       if (best.score >= PASS_SCORE && !passed.current) { passed.current = true; hit(); onEarn("pronounce", 10); }
       recordLearningEvent({
         profileId: getActiveProfile().id,
-        targetLang: "he",
+        targetLang: learningLang,
         skill: "speaking",
         eventKind: "attempt",
         source: "practice",
@@ -365,8 +396,8 @@ function PronounceCard({ item, hit, next, onEarn }: Ctx & { onEarn: ExerciseProp
     <div className="text-center">
       <p className="text-sm text-muted-foreground">{t("წაიკითხე სიტყვა ხმამაღლა:")}</p>
       <div className="mt-2 flex items-center justify-center gap-2">
-        <p dir="rtl" className="font-read text-6xl font-bold">{item.pointed}</p>
-        <SpeakBtn text={item.word} label={t("ნიმუშის მოსმენა")} />
+        <p dir={wordDir} className={cn("font-read font-bold", learningLang === "he" ? "text-6xl" : "text-4xl sm:text-5xl")}>{item.pointed}</p>
+        <SpeakBtn text={item.word} lang={locale} label={t("ნიმუშის მოსმენა")} />
       </div>
       <p className="mt-1 text-muted-foreground">{item.meaning}</p>
       <button type="button" onClick={listening ? cancel : start} aria-label={listening ? t("შეჩერება") : t("ჩაწერის დაწყება")} className={cn("press mx-auto mt-6 grid h-20 w-20 place-items-center rounded-full bg-gold text-primary-foreground shadow-glow", listening && "animate-pulse-ring")}>
@@ -377,7 +408,7 @@ function PronounceCard({ item, hit, next, onEarn }: Ctx & { onEarn: ExerciseProp
         <div className="mx-auto mt-4 max-w-sm">
           <div className="flex items-center justify-between text-sm"><span>{t("სიზუსტე")}</span><b data-testid="pron-score">{result.score}%</b></div>
           <div className="mt-1 h-2.5 overflow-hidden rounded-full bg-secondary"><div className={cn("h-full rounded-full transition-[width] duration-500", result.score >= PASS_SCORE ? "bg-verified" : "bg-gold")} style={{ width: `${result.score}%` }} /></div>
-          <p className="mt-2 text-sm text-muted-foreground">{t("გავიგე:")} <span dir="rtl" className="font-read text-lg text-foreground">{result.heard}</span></p>
+          <p className="mt-2 text-sm text-muted-foreground">{t("გავიგე:")} <span dir={wordDir} className="font-read text-lg text-foreground">{result.heard}</span></p>
           <Verdict ok={result.score >= PASS_SCORE}>{result.score >= PASS_SCORE ? t("შესანიშნავია! +10 XP") : result.score >= 50 ? t("თითქმის — მოუსმინე ნიმუშს და სცადე კიდევ.") : t("ჯერ არ ემთხვევა — მოუსმინე ნიმუშს და სცადე ხელახლა.")}</Verdict>
         </div>
       )}

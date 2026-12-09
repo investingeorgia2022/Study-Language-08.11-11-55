@@ -19,4 +19,5 @@ export const DOMAIN_ICONS: Record<MissionDomain, typeof ShoppingBag> = {
 export const TARGET_LANG_NAME = {
   he: "עברית",
   en: "English",
+  ka: "ქართული",
 } as const;

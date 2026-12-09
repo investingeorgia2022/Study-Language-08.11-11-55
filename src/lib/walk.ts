@@ -21,7 +21,13 @@ export function judgeWalk(heard: string[], task: Pick<WalkTask, "expect" | "kind
   return heard.some((h) => similarity(h, task.expect) >= WALK_PASS[task.kind]);
 }
 /** The learner's own words first (those due for review before the rest), then built-in words up to `n`. */
-export function buildWalk(own: Own[], deck: Deck[], n = 8, now = Date.now()): WalkTask[] {
+export function buildWalk(
+  own: Own[],
+  deck: Deck[],
+  n = 8,
+  now = Date.now(),
+  defaultAskLang: "ka" | "en" | "he" = "ka",
+): WalkTask[] {
   const mine = [...own].sort((a, b) => Number(b.due <= now && b.status !== "known") - Number(a.due <= now && a.status !== "known") || a.due - b.due);
   const out: WalkTask[] = [];
   const seen = new Set<string>();
@@ -35,7 +41,7 @@ export function buildWalk(own: Own[], deck: Deck[], n = 8, now = Date.now()): Wa
     if (out.length >= n) break;
     if (seen.has(c.word)) continue;
     seen.add(c.word);
-    out.push({ ask: c.meaning, askLang: "ka", expect: c.word, kind: "word", ...(c.example ? { sentence: c.example } : {}) });
+    out.push({ ask: c.meaning, askLang: defaultAskLang, expect: c.word, kind: "word", ...(c.example ? { sentence: c.example } : {}) });
   }
   return out;
 }

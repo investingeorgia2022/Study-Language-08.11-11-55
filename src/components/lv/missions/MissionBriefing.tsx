@@ -50,17 +50,27 @@ export function MissionBriefing({
   const [savedTick, setSavedTick] = useState(0);
   const ttsOk = canSpeak() && !preferNoAudio && mission.supportsTtsListening;
 
+  const saveTarget =
+    mission.targetLang === "ka"
+      ? lang === "he"
+        ? "he"
+        : "en"
+      : lang === "he"
+        ? "he"
+        : lang === "en"
+          ? "en"
+          : "ka";
+
   const savePrepWord = (word: string, meaningText: string, example?: string) => {
     const clean = normalizeWord(word);
     if (!clean) return;
-    const target = lang === "ka" ? "ka" : "en";
-    const id = `${mission.targetLang}>${target}|${clean}`;
+    const id = `${mission.targetLang}>${saveTarget}|${clean}`;
     const added = addWord({
       id,
       word,
       meaning: meaningText,
       src: mission.targetLang,
-      target,
+      target: saveTarget,
       source: "dictionary",
       ...(example ? { example } : {}),
     });
@@ -160,8 +170,7 @@ export function MissionBriefing({
           <h3 className="font-display text-base font-semibold">{t("მოსამზადებელი ფრაზები")}</h3>
           <ul className="mt-3 grid gap-2.5 sm:grid-cols-2" data-saved-tick={savedTick}>
             {mission.prepVocab.map((item) => {
-              const target = lang === "ka" ? "ka" : "en";
-              const vocabId = `${mission.targetLang}>${target}|${normalizeWord(item.word)}`;
+              const vocabId = `${mission.targetLang}>${saveTarget}|${normalizeWord(item.word)}`;
               const isSaved = hasWord(vocabId);
               const meaningStr = lt(item.meaning, lang);
               return (
@@ -189,7 +198,7 @@ export function MissionBriefing({
                         variant="ghost"
                         size="sm"
                         aria-label={t("მოსმენა")}
-                        onClick={() => speak(item.word, mission.targetLang === "he" ? "he-IL" : "en-US")}
+                        onClick={() => speak(item.word, mission.targetLang === "he" ? "he-IL" : mission.targetLang === "en" ? "en-US" : "ka-GE")}
                         className="min-h-10 min-w-10 px-2"
                       >
                         <Volume2 className="h-4 w-4" />

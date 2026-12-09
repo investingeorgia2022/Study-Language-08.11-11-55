@@ -17,20 +17,34 @@ export function hebrewWords(text: string, max = 15): string[] {
   }
   return [...count.values()].sort((a, b) => b.n - a.n).slice(0, max).map((c) => c.word);
 }
-export function lookup(word: string) { return getResult(word, "he", targetOf("he")); }
-export function requestWords(words: string[], context: string): Promise<void> {
-  return whenReady(words.map((text) => ({ text, src: "he" as const })), targetOf, context.slice(0, 400), getSettings().aiConsent, 25_000);
+
+function resolveTarget(src: Lang, preferred?: Lang): Lang {
+  if (preferred && preferred !== src) return preferred;
+  return targetOf(src);
+}
+
+export function lookup(word: string, src: Lang = "he", target?: Lang) {
+  return getResult(word, src, resolveTarget(src, target));
+}
+export function requestWords(words: string[], context: string, src: Lang = "he", target?: Lang): Promise<void> {
+  const resolved = resolveTarget(src, target);
+  return whenReady(words.map((text) => ({ text, src })), () => resolved, context.slice(0, 400), getSettings().aiConsent, 25_000);
 }
 /** Saves every word that has a translation; words without one are returned, never guessed. */
-export async function saveWords(words: string[], context: string): Promise<{ added: number; existing: number; unavailable: string[] }> {
-  await requestWords(words, context);
-  const target = targetOf("he");
+export async function saveWords(
+  words: string[],
+  context: string,
+  src: Lang = "he",
+  targetLang?: Lang,
+): Promise<{ added: number; existing: number; unavailable: string[] }> {
+  const target = resolveTarget(src, targetLang);
+  await requestWords(words, context, src, target);
   let added = 0, existing = 0;
   const unavailable: string[] = [];
   for (const word of words) {
-    const r = getResult(word, "he", target);
+    const r = getResult(word, src, target);
     if (r?.status !== "ok") { unavailable.push(word); continue; }
-    const ok = addWord({ id: keyOf(word, "he", target), word, meaning: r.t, src: "he", target, source: r.source, example: sentenceAround(context, word), ...(r.pos ? { pos: r.pos } : {}) });
+    const ok = addWord({ id: keyOf(word, src, target), word, meaning: r.t, src, target, source: r.source, example: sentenceAround(context, word), ...(r.pos ? { pos: r.pos } : {}) });
     if (ok) added++; else existing++;
   }
   return { added, existing, unavailable };
