@@ -1,1 +1,0 @@
-import{n as e,t}from"./createServerFn-kRzjQWxr.js";var n=t({method:`POST`}).handler(e(`aa4954f7dd6a086a1202d5651fc9f5e1be31e8b13907c67a0af93ae0f2d16540`)),r=t({method:`POST`}).handler(e(`7f62a87369c9a3800683cf35cc2b078ed4776c7f32a5bb861809f15c1ced46b7`));export{r as n,n as t};

@@ -1,1 +1,0 @@
-import{t as e}from"./jsx-runtime-Cx0BB4qO.js";var t=e(),n=()=>(0,t.jsx)(`main`,{className:`mx-auto max-w-3xl px-4 py-10`,children:(0,t.jsx)(`p`,{className:`text-muted-foreground`,children:`Not found`})});export{n as notFoundComponent};

@@ -1,1 +1,0 @@
-function e(e){return e>=85?`high`:e>=60?`medium`:`low`}export{e as t};
