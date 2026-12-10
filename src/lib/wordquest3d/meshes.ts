@@ -680,14 +680,14 @@ export function createLexiFox3D(
     const knee = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.073, 12, 10)), trousersMat);
     knee.position.set(0, -0.29, 0.012);
     const bootCuff = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.092, 0.082, 0.075, 16)), leatherMat);
-    bootCuff.position.y = -0.36;
+    bootCuff.position.y = -0.24;
     const bootShaft = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.078, 0.076, 0.25, 16)), leatherMat);
-    bootShaft.position.y = -0.515;
+    bootShaft.position.y = -0.395;
     bootShaft.castShadow = true;
     const bootSole = new THREE.Mesh(createRoundedBoxGeo(reg, 0.145, 0.052, 0.255, 0.02), darkFurMat);
-    bootSole.position.set(0, -0.655, 0.055);
+    bootSole.position.set(0, -0.535, 0.055);
     const bootToe = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.082, 12, 10)), darkFurMat);
-    bootToe.position.set(0, -0.625, 0.065);
+    bootToe.position.set(0, -0.505, 0.065);
     bootToe.scale.set(0.95, 0.62, 1.3);
     leg.add(thigh, knee, bootCuff, bootShaft, bootSole, bootToe);
     bodyPivot.add(leg);
