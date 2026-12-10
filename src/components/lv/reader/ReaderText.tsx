@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { recordLearningEvent } from "@/lib/intelligence";
 import { explainGrammar } from "@/lib/learning.functions";
-import { getResult, keyOf, request, useTranslationVersion } from "@/lib/translation-service";
+import { getResult, keyOf, request, retry, useTranslationVersion } from "@/lib/translation-service";
 import { sentenceAround, type Lang } from "@/lib/text";
 import type { TranslationMode } from "@/lib/settings";
 import { cn } from "@/lib/utils";
@@ -123,7 +123,11 @@ function WordContextMenu({ word, src, target, context, aiAllowed, onSelect, chil
     setOpen(value);
     if (value) {
       onSelect();
-      if (!r) request([{ text: word, src }], () => target, context, aiAllowed);
+      if (!r) {
+        request([{ text: word, src }], () => target, context, aiAllowed);
+      } else if (r.status === "unavailable" && r.reason === "error" && aiAllowed) {
+        retry(word, src, target, context, aiAllowed);
+      }
     }
   };
 

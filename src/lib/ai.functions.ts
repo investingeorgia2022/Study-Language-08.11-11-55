@@ -30,11 +30,31 @@ Respond ONLY with JSON: {"languages":["he"|"ka"|"en"],"paragraphs":[{"text":"...
 export const translateText = createServerFn({ method: "POST" })
   .inputValidator((d) => z.object({ text: z.string().min(1).max(8000), target: z.enum(["ka", "en", "he"]) }).parse(d))
   .handler(async ({ data }) => {
-    const r = await runGemini([
-      { role: "system", content: `Translate the user's text into ${LANGS[data.target]}. Keep paragraph breaks. Output only the translation. If something cannot be translated reliably, mark it with [?] rather than guessing.` },
-      { role: "user", content: data.text },
-    ]);
-    return { text: r.text.trim(), error: r.error };
+    const startedAt = Date.now();
+    const r = await runGemini(
+      [
+        { role: "system", content: `Translate the user's text into ${LANGS[data.target]}. Keep paragraph breaks. Output only the translation. If something cannot be translated reliably, mark it with [?] rather than guessing.` },
+        { role: "user", content: data.text },
+      ],
+      false,
+      { operation: "translateText" },
+    );
+    if (r.error || !r.text.trim()) {
+      console.warn("[Translate] translateText unavailable", {
+        target: data.target,
+        inputLength: data.text.length,
+        error: r.error ?? "empty_response",
+        durationMs: Date.now() - startedAt,
+      });
+      return { text: "", error: r.error ?? "unavailable" };
+    }
+    console.info("[Translate] translateText completed", {
+      target: data.target,
+      inputLength: data.text.length,
+      outputLength: r.text.trim().length,
+      durationMs: Date.now() - startedAt,
+    });
+    return { text: r.text.trim(), error: null };
   });
 
 const SCENES = {

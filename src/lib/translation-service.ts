@@ -37,12 +37,23 @@ function pump() {
   }
 }
 
+function stripEdgePunctuation(s: string): string {
+  return s.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+}
+
 async function run(job: Job) {
   const res = await translateWords({ data: { words: job.words, context: job.context, target: job.target } }).catch(() => ({ items: [], error: "error" as string | null }));
-  const byNorm = new Map(res.items.map((i) => [normalizeWord(i.w), i]));
+  const byNorm = new Map<string, (typeof res.items)[number]>();
+  for (const item of res.items) {
+    const norm = normalizeWord(item.w);
+    if (norm && !byNorm.has(norm)) byNorm.set(norm, item);
+    const bare = stripEdgePunctuation(norm);
+    if (bare && !byNorm.has(bare)) byNorm.set(bare, item);
+  }
   for (const w of job.words) {
     const k = keyOf(w, job.src, job.target);
-    const it = byNorm.get(normalizeWord(w));
+    const normW = normalizeWord(w);
+    const it = byNorm.get(normW) ?? byNorm.get(stripEdgePunctuation(normW));
     if (it && it.t) {
       cache.set(k, {
         status: "ok", t: it.t, source: "ai",
