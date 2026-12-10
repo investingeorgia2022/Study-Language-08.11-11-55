@@ -467,7 +467,7 @@ export function WordQuest3DAdventure({
       renderer.setPixelRatio(quality.dpr);
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.08;
+      renderer.toneMappingExposure = 1.16;
       renderer.shadowMap.enabled = quality.shadowsEnabled;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -483,6 +483,51 @@ export function WordQuest3DAdventure({
 
       const reg = createDisposableRegistry();
       const scene = new THREE.Scene();
+      // Cinematic atmosphere: a real gradient sky dome, solar halo and distance haze.
+      // This replaces the flat/empty background without touching gameplay geometry.
+      scene.background = new THREE.Color("#0b1726");
+      scene.fog = new THREE.FogExp2("#9bb4bf", 0.0042);
+      const skyUniforms = {
+        uTop: { value: new THREE.Color("#102b49") },
+        uHorizon: { value: new THREE.Color("#e8a879") },
+        uSun: { value: new THREE.Vector3(-0.42, 0.38, -0.82).normalize() },
+        uTime: { value: 0 },
+      };
+      const sky = new THREE.Mesh(
+        new THREE.SphereGeometry(190, 32, 20),
+        new THREE.ShaderMaterial({
+          uniforms: skyUniforms,
+          side: THREE.BackSide,
+          depthWrite: false,
+          vertexShader: `varying vec3 vWorldDirection;
+            void main() {
+              vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+              vWorldDirection = normalize(worldPosition.xyz - cameraPosition);
+              gl_Position = projectionMatrix * viewMatrix * worldPosition;
+            }`,
+          fragmentShader: `uniform vec3 uTop;
+            uniform vec3 uHorizon;
+            uniform vec3 uSun;
+            uniform float uTime;
+            varying vec3 vWorldDirection;
+            void main() {
+              vec3 dir = normalize(vWorldDirection);
+              float h = smoothstep(-0.18, 0.72, dir.y);
+              vec3 skyColor = mix(uHorizon, uTop, h);
+              float sunDisc = pow(max(dot(dir, normalize(uSun)), 0.0), 420.0);
+              float halo = pow(max(dot(dir, normalize(uSun)), 0.0), 12.0);
+              skyColor += vec3(1.0, 0.62, 0.34) * sunDisc * 2.2;
+              skyColor += vec3(1.0, 0.48, 0.25) * halo * 0.34;
+              float dusk = smoothstep(0.0, -0.35, dir.y);
+              skyColor += vec3(0.16, 0.20, 0.28) * dusk * 0.18;
+              gl_FragColor = vec4(skyColor, 1.0);
+              #include <tonemapping_fragment>
+              #include <colorspace_fragment>
+            }`,
+        }),
+      );
+      sky.name = "WordQuestCinematicSky";
+      scene.add(sky);
       const camera = new THREE.PerspectiveCamera(52, width / height, 0.15, 240);
 
       // PMREM studio environment reflections
@@ -490,7 +535,7 @@ export function WordQuest3DAdventure({
       const roomEnv = new RoomEnvironment();
       const envRT = pmrem.fromScene(roomEnv, 0.04);
       scene.environment = envRT.texture;
-      scene.environmentIntensity = 0.5;
+      scene.environmentIntensity = 0.38;
       roomEnv.dispose();
       pmrem.dispose();
 
