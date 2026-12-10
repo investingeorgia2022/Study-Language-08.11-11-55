@@ -259,7 +259,7 @@ export function WordQuest3DAdventure({
   const strikeQueuedRef = useRef(false);
   const camYawRef = useRef(0);
   const camPitchRef = useRef(0.42);
-  const camDistRef = useRef(11.5);
+  const camDistRef = useRef(9.5);
 
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number; active: boolean }>({
     x: 0,
@@ -528,7 +528,7 @@ export function WordQuest3DAdventure({
       );
       sky.name = "WordQuestCinematicSky";
       scene.add(sky);
-      const camera = new THREE.PerspectiveCamera(52, width / height, 0.15, 240);
+      const camera = new THREE.PerspectiveCamera(48, width / height, 0.15, 240);
 
       // PMREM studio environment reflections
       const pmrem = new THREE.PMREMGenerator(renderer);
@@ -607,7 +607,7 @@ export function WordQuest3DAdventure({
 
       const onWheel = (e: WheelEvent) => {
         e.preventDefault();
-        camDistRef.current = THREE.MathUtils.clamp(camDistRef.current + e.deltaY * 0.008, 7, 19);
+        camDistRef.current = THREE.MathUtils.clamp(camDistRef.current + e.deltaY * 0.008, 6.2, 16.5);
       };
 
       renderer.domElement.addEventListener("pointerdown", onCanvasPointerDown);
@@ -1098,7 +1098,7 @@ export function WordQuest3DAdventure({
     if (!sim) return;
     camYawRef.current = 0;
     camPitchRef.current = 0.42;
-    camDistRef.current = 11.5;
+    camDistRef.current = 9.5;
     sim.player.x = sim.blueprint.spawn.x;
     sim.player.z = sim.blueprint.spawn.z;
     sim.player.y = sim.blueprint.spawn.y + 1;
