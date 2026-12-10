@@ -616,7 +616,9 @@ export function makeFurTexture(
   baseHex: string,
   highlightHex: string,
 ): THREE.CanvasTexture {
-  const size = 128;
+  // High-resolution layered strand painting: broad undercoat variation, fine
+  // directional guard hairs, and short curved flyaways break up the plastic look.
+  const size = 512;
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
@@ -624,19 +626,49 @@ export function makeFurTexture(
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, size, size);
 
-  for (let i = 0; i < 280; i++) {
-    const x = (i * 37) % size;
-    const y = (i * 53) % size;
-    ctx.strokeStyle = i % 2 === 0 ? highlightHex : "rgba(124, 45, 18, 0.25)";
-    ctx.globalAlpha = 0.36;
-    ctx.lineWidth = 1.7;
+  const undercoat = ctx.createLinearGradient(0, 0, size, size);
+  undercoat.addColorStop(0, "rgba(255,244,220,0.12)");
+  undercoat.addColorStop(0.48, "rgba(255,255,255,0.015)");
+  undercoat.addColorStop(1, "rgba(65,24,12,0.18)");
+  ctx.fillStyle = undercoat;
+  ctx.fillRect(0, 0, size, size);
+
+  // Deterministic pseudo-random values keep generated fur stable between runs.
+  let seed = 7919;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 5600; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const length = 4 + rand() * 22;
+    const drift = (rand() - 0.5) * 7;
+    const light = rand() > 0.43;
+    ctx.strokeStyle = light ? highlightHex : "rgba(65,24,12,0.72)";
+    ctx.globalAlpha = light ? 0.12 + rand() * 0.24 : 0.08 + rand() * 0.19;
+    ctx.lineWidth = 0.45 + rand() * 1.15;
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.lineTo(x + ((i % 3) - 1) * 2.2, y + 9);
+    ctx.quadraticCurveTo(x + drift * 0.45, y + length * 0.48, x + drift, y + length);
+    ctx.stroke();
+  }
+  // Sparse bright guard hairs catch the light without creating a noisy surface.
+  for (let i = 0; i < 420; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    ctx.strokeStyle = highlightHex;
+    ctx.globalAlpha = 0.32 + rand() * 0.25;
+    ctx.lineWidth = 0.5 + rand() * 0.55;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + (rand() - 0.5) * 3, y + 4, x + (rand() - 0.5) * 5, y + 9 + rand() * 5);
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
-  return finalizeTexture(canvas, reg, { srgb: true, repeatX: 2, repeatY: 2 });
+  const texture = finalizeTexture(canvas, reg, { srgb: true, repeatX: 1.5, repeatY: 1.5 });
+  texture.anisotropy = 8;
+  return texture;
 }
 
 export function makeLeatherTexture(reg: DisposableRegistry): THREE.CanvasTexture {
