@@ -507,8 +507,10 @@ export function createLexiFox3D(
   // Fine sculpted fur silhouette: a single low-poly tuft mesh is instanced over
   // the cranium surface. This adds a soft, groomed edge in close camera shots
   // without hundreds of individual draw calls or changing the fox proportions.
-  const furTuftGeo = reg.trackGeo(new THREE.ConeGeometry(0.026, 0.105, 5, 1));
-  const furTufts = new THREE.InstancedMesh(furTuftGeo, furMat, 112);
+  const furTuftGeo = reg.trackGeo(new THREE.ConeGeometry(0.024, 0.12, 5, 1));
+  // A denser single-batch coat gives the head a softer, less plastic silhouette
+  // while keeping the added fur to one draw call on mobile GPUs.
+  const furTufts = new THREE.InstancedMesh(furTuftGeo, furMat, 192);
   furTufts.name = "LexiHeadGroomedFur";
   furTufts.castShadow = true;
   furTufts.receiveShadow = true;
@@ -516,7 +518,7 @@ export function createLexiFox3D(
   const furNormal = new THREE.Vector3();
   let furIndex = 0;
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-  for (let i = 0; i < 180 && furIndex < 112; i++) {
+  for (let i = 0; i < 300 && furIndex < 192; i++) {
     const yUnit = 1 - (i / 179) * 2;
     const ring = Math.sqrt(Math.max(0, 1 - yUnit * yUnit));
     const theta = goldenAngle * i;
