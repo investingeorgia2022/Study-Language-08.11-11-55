@@ -1126,10 +1126,19 @@ export function animateLexiFox3D(
   const locomotion = strideFreq > 0 ? Math.min(1, strideFreq / 14.5) : 0;
   const alertBeat = state === "interaction" ? Math.sin(elapsed * 10) : 0;
   const idleEarTilt = state === "idle" ? Math.sin(elapsed * 0.82) * 0.035 : 0;
-  rig.earL.rotation.x = Math.sin(elapsed * (2.1 + locomotion * 3.2)) * (0.045 + locomotion * 0.035);
-  rig.earR.rotation.x = Math.cos(elapsed * (2.4 + locomotion * 2.8) + 0.6) * (0.05 + locomotion * 0.04);
-  rig.earL.rotation.z = -0.035 + idleEarTilt - alertBeat * 0.025;
-  rig.earR.rotation.z = 0.035 - idleEarTilt + alertBeat * 0.025;
+  // Ears communicate the current emotion: perk up when curious or victorious,
+  // angle back during damage, and settle with soft independent follow-through.
+  const earAlert = state === "interaction" || state === "jumping" ? 0.16
+    : state === "victory" ? 0.22
+      : state === "damage" ? -0.2 : 0;
+  const earRunFold = state === "running" ? -0.075 : state === "walking" ? -0.025 : 0;
+  const earSwayL = Math.sin(elapsed * (2.1 + locomotion * 3.2)) * (0.045 + locomotion * 0.035);
+  const earSwayR = Math.cos(elapsed * (2.4 + locomotion * 2.8) + 0.6) * (0.05 + locomotion * 0.04);
+  const earBlend = 13;
+  rig.earL.rotation.x = THREE.MathUtils.damp(rig.earL.rotation.x, earSwayL + earRunFold - earAlert * 0.28, earBlend, safeDt);
+  rig.earR.rotation.x = THREE.MathUtils.damp(rig.earR.rotation.x, earSwayR + earRunFold * 0.8 - earAlert * 0.22, earBlend, safeDt);
+  rig.earL.rotation.z = THREE.MathUtils.damp(rig.earL.rotation.z, -0.035 + idleEarTilt - alertBeat * 0.025 - earAlert, earBlend, safeDt);
+  rig.earR.rotation.z = THREE.MathUtils.damp(rig.earR.rotation.z, 0.035 - idleEarTilt + alertBeat * 0.025 + earAlert * 0.72, earBlend, safeDt);
 
   // Tail roll adds a visible third axis of motion and a small delayed counter-sway.
   rig.tailPivot.rotation.y = p.tailYaw;
