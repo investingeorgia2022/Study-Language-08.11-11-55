@@ -671,21 +671,25 @@ export function createLexiFox3D(
   // Articulated Hind Legs + Trousers + Cuffed Leather Adventurer Boots
   const makeLeg = (side: -1 | 1) => {
     const leg = new THREE.Group();
-    leg.position.set(side * 0.14, 0, 0);
-    const thigh = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.082, 0.14, 8, 10)), trousersMat);
-    thigh.position.y = -0.13;
+    // Longer, clearly separated upright legs: the silhouette must read as a
+    // two-legged fox adventurer, never as a fox running on all fours.
+    leg.position.set(side * 0.175, 0, 0.015);
+    const thigh = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.078, 0.22, 10, 12)), trousersMat);
+    thigh.position.y = -0.17;
     thigh.castShadow = true;
-    const bootCuff = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.105, 0.09, 0.08, 12)), leatherMat);
-    bootCuff.position.y = -0.26;
-    const bootShaft = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.086, 0.084, 0.21, 12)), leatherMat);
-    bootShaft.position.y = -0.38;
+    const knee = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.073, 12, 10)), trousersMat);
+    knee.position.set(0, -0.29, 0.012);
+    const bootCuff = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.092, 0.082, 0.075, 16)), leatherMat);
+    bootCuff.position.y = -0.36;
+    const bootShaft = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.078, 0.076, 0.25, 16)), leatherMat);
+    bootShaft.position.y = -0.515;
     bootShaft.castShadow = true;
-    const bootSole = new THREE.Mesh(createRoundedBoxGeo(reg, 0.16, 0.055, 0.26, 0.02), darkFurMat);
-    bootSole.position.set(0, -0.51, 0.045);
-    const bootToe = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.09, 10, 8)), darkFurMat);
-    bootToe.position.set(0, -0.47, 0.055);
-    bootToe.scale.set(0.95, 0.65, 1.3);
-    leg.add(thigh, bootCuff, bootShaft, bootSole, bootToe);
+    const bootSole = new THREE.Mesh(createRoundedBoxGeo(reg, 0.145, 0.052, 0.255, 0.02), darkFurMat);
+    bootSole.position.set(0, -0.655, 0.055);
+    const bootToe = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.082, 12, 10)), darkFurMat);
+    bootToe.position.set(0, -0.625, 0.065);
+    bootToe.scale.set(0.95, 0.62, 1.3);
+    leg.add(thigh, knee, bootCuff, bootShaft, bootSole, bootToe);
     bodyPivot.add(leg);
     return leg;
   };
