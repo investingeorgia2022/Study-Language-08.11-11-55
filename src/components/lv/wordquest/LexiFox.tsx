@@ -91,33 +91,35 @@ export function LexiFox({
             />
           </g>
 
-          {/* Body */}
-          <ellipse cx="58" cy="86" rx="22" ry="20" fill={`url(#${furGrad})`} />
-          <ellipse cx="58" cy="89" rx="13" ry="15" fill="#fff7ed" />
+          {/* Upright explorer body: clear shoulders, waist, arms and two separate legs */}
+          <path d="M45 67 Q58 61 71 67 L75 91 Q72 99 58 100 Q44 99 41 91 Z" fill={`url(#${furGrad})`} />
+          <path d="M50 73 Q58 70 66 73 L67 94 Q58 99 49 94 Z" fill="#fff7ed" />
 
-          {/* Paws */}
-          <ellipse cx="46" cy="104" rx="7.5" ry="5" fill={`url(#${darkFurGrad})`} />
-          <ellipse cx="70" cy="104" rx="7.5" ry="5" fill={`url(#${darkFurGrad})`} />
+          {/* Two upright legs and boots — separated so Lexi reads as bipedal */}
+          <path d="M48 91 Q45 99 47 108 L54 108 L56 94 Z" fill={`url(#${furGrad})`} />
+          <path d="M61 94 L63 108 L70 108 Q72 99 68 91 Z" fill={`url(#${furGrad})`} />
+          <path d="M45 105 Q50 103 55 106 L56 112 Q51 116 43 113 Z" fill={`url(#${darkFurGrad})`} />
+          <path d="M62 106 Q68 103 72 106 L75 113 Q67 116 62 112 Z" fill={`url(#${darkFurGrad})`} />
 
-          {/* Raised paw during victory/celebration */}
+          {/* Short arms held at the sides */}
+          <path d="M43 70 Q35 76 38 87 L43 89 Q47 82 49 75 Z" fill={`url(#${furGrad})`} />
+          <path d="M73 70 Q81 76 78 87 L73 89 Q69 82 67 75 Z" fill={`url(#${furGrad})`} />
+          <ellipse cx="40" cy="88" rx="4" ry="5" fill={`url(#${darkFurGrad})`} />
+          <ellipse cx="76" cy="88" rx="4" ry="5" fill={`url(#${darkFurGrad})`} />
+
+          {/* Raised hand during victory/celebration */}
           {happyEyes ? (
             <g>
-              <path
-                d="M74 78 C86 68, 92 56, 86 50 C81 47, 74 58, 70 72 Z"
-                fill={`url(#${furGrad})`}
-              />
-              <circle cx="86" cy="50" r="4.5" fill={`url(#${darkFurGrad})`} />
+              <path d="M74 77 Q84 67 86 55 Q87 50 82 49 Q78 49 76 58 L69 73 Z" fill={`url(#${furGrad})`} />
+              <circle cx="83" cy="49" r="4.5" fill={`url(#${darkFurGrad})`} />
             </g>
           ) : null}
 
           {/* Explorer Scarf + Star Medallion */}
-          <path
-            d="M39 70 Q58 80 77 70 L74 79 Q58 87 42 79 Z"
-            fill={`url(#${scarfGrad})`}
-          />
-          <path d="M44 76 L37 92 L46 90 Z" fill={`url(#${scarfGrad})`} />
-          <circle cx="58" cy="80" r="5.5" fill={`url(#${medalGrad})`} stroke="#78350f" strokeWidth="1" />
-          <path d="M58 76.5 L59.1 79 L61.8 79.2 L59.7 80.9 L60.3 83.4 L58 82 L55.7 83.4 L56.3 80.9 L54.2 79.2 L56.9 79 Z" fill="#78350f" />
+          <path d="M43 67 Q58 75 73 67 L71 75 Q58 82 45 75 Z" fill={`url(#${scarfGrad})`} />
+          <path d="M46 73 L42 88 L49 84 Z" fill={`url(#${scarfGrad})`} />
+          <circle cx="58" cy="73" r="5.2" fill={`url(#${medalGrad})`} stroke="#78350f" strokeWidth="1" />
+          <path d="M58 69.5 L59.1 72 L61.8 72.2 L59.7 73.9 L60.3 76.4 L58 75 L55.7 76.4 L56.3 73.9 L54.2 72.2 L56.9 72 Z" fill="#78350f" />
 
           {/* Left & Right Ears */}
           <path d="M32 42 L26 14 L49 28 Z" fill={`url(#${furGrad})`} />
