@@ -504,6 +504,39 @@ export function createLexiFox3D(
   cranium.castShadow = true;
   headPivot.add(cranium);
 
+  // Fine sculpted fur silhouette: a single low-poly tuft mesh is instanced over
+  // the cranium surface. This adds a soft, groomed edge in close camera shots
+  // without hundreds of individual draw calls or changing the fox proportions.
+  const furTuftGeo = reg.trackGeo(new THREE.ConeGeometry(0.026, 0.105, 5, 1));
+  const furTufts = new THREE.InstancedMesh(furTuftGeo, furMat, 112);
+  furTufts.name = "LexiHeadGroomedFur";
+  furTufts.castShadow = true;
+  furTufts.receiveShadow = true;
+  const furDummy = new THREE.Object3D();
+  const furNormal = new THREE.Vector3();
+  let furIndex = 0;
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < 180 && furIndex < 112; i++) {
+    const yUnit = 1 - (i / 179) * 2;
+    const ring = Math.sqrt(Math.max(0, 1 - yUnit * yUnit));
+    const theta = goldenAngle * i;
+    const xUnit = Math.cos(theta) * ring;
+    const zUnit = Math.sin(theta) * ring;
+    // Keep the eye line and muzzle readable; groom the crown, temples and back.
+    if (zUnit > 0.68 && yUnit < 0.52 && yUnit > -0.28 && Math.abs(xUnit) < 0.72) continue;
+    furNormal.set(xUnit / 1.12, yUnit / 0.96, zUnit).normalize();
+    furDummy.position.set(xUnit * 0.32, yUnit * 0.32, zUnit * 0.32);
+    furDummy.position.addScaledVector(furNormal, 0.026);
+    furDummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), furNormal);
+    const tuftScale = 0.72 + ((i * 17) % 7) * 0.075;
+    furDummy.scale.set(0.78, tuftScale, 0.78);
+    furDummy.updateMatrix();
+    furTufts.setMatrixAt(furIndex++, furDummy.matrix);
+  }
+  furTufts.count = furIndex;
+  furTufts.instanceMatrix.needsUpdate = true;
+  headPivot.add(furTufts);
+
   // Forehead orange fur crest tuft
   for (let f = 0; f < 3; f++) {
     const crest = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.095 - f * 0.012, 10, 8)), furMat);
@@ -901,12 +934,32 @@ export function animateLexiFox3D(
   rig.legR.rotation.x = p.legRx;
   (rig.slashArc.material as THREE.MeshBasicMaterial).opacity = p.slashOpacity;
 
-  rig.earL.rotation.x = Math.sin(elapsed * 2.1) * 0.05;
-  rig.earR.rotation.x = Math.cos(elapsed * 2.4) * 0.05;
+  // Secondary motion gives the fox a more alive, layered performance:
+  // ears react independently, the tail has a soft follow-through, and the scarf
+  // ribbons lag behind locomotion instead of moving like rigid hinges.
+  const locomotion = strideFreq > 0 ? Math.min(1, strideFreq / 14.5) : 0;
+  const alertBeat = state === "interaction" ? Math.sin(elapsed * 10) : 0;
+  const idleEarTilt = state === "idle" ? Math.sin(elapsed * 0.82) * 0.035 : 0;
+  rig.earL.rotation.x = Math.sin(elapsed * (2.1 + locomotion * 3.2)) * (0.045 + locomotion * 0.035);
+  rig.earR.rotation.x = Math.cos(elapsed * (2.4 + locomotion * 2.8) + 0.6) * (0.05 + locomotion * 0.04);
+  rig.earL.rotation.z = -0.035 + idleEarTilt - alertBeat * 0.025;
+  rig.earR.rotation.z = 0.035 - idleEarTilt + alertBeat * 0.025;
+
+  // Tail roll adds a visible third axis of motion and a small delayed counter-sway.
   rig.tailPivot.rotation.y = p.tailYaw;
-  rig.tailPivot.rotation.x = p.tailPitch;
-  rig.scarfTailA.rotation.y = Math.sin(elapsed * 5.2 + strideFreq * 0.2) * 0.24;
-  rig.scarfTailB.rotation.y = Math.cos(elapsed * 4.8 + strideFreq * 0.2) * 0.21;
+  rig.tailPivot.rotation.x = p.tailPitch + Math.sin(elapsed * (tailWagSpeed * 0.5) - 0.7) * tailWagAmp * 0.12;
+  rig.tailPivot.rotation.z = Math.sin(elapsed * (tailWagSpeed * 0.72) - 0.9) * tailWagAmp * 0.16;
+
+  const scarfPhase = elapsed * (5.2 + locomotion * 5.5) + strideFreq * 0.2;
+  rig.scarfTailA.rotation.y = Math.sin(scarfPhase) * (0.2 + locomotion * 0.16);
+  rig.scarfTailA.rotation.x = Math.cos(scarfPhase * 0.72) * (0.08 + locomotion * 0.13);
+  rig.scarfTailB.rotation.y = Math.cos(scarfPhase * 0.91 + 0.8) * (0.18 + locomotion * 0.15);
+  rig.scarfTailB.rotation.x = Math.sin(scarfPhase * 0.67 + 0.5) * (0.07 + locomotion * 0.12);
+
+  // Tiny gaze drift prevents the face from feeling frozen between actions.
+  const gaze = state === "idle" ? Math.sin(elapsed * 0.63) * 0.035 : alertBeat * 0.018;
+  rig.eyeL.rotation.y = gaze;
+  rig.eyeR.rotation.y = gaze;
 }
 
 // ---- Sculpted Floating Island World Assembly (7 Distinct Biomes + AAA Foliage & Architecture) ----
@@ -960,8 +1013,8 @@ function createTerrainMesh(
 ): THREE.Group {
   const g = new THREE.Group();
   const radius = bp.radius;
-  const rings = 48;
-  const sectors = 88;
+  const rings = 64;
+  const sectors = 112;
   const vertices: number[] = [];
   const uvs: number[] = [];
   const colors: number[] = [];
@@ -994,7 +1047,12 @@ function createTerrainMesh(
       const theta = (s / sectors) * Math.PI * 2;
       const x = Math.cos(theta) * rad;
       const z = Math.sin(theta) * rad;
-      const y = groundHeightAt(bp.islandId, x, z);
+      const baseY = groundHeightAt(bp.islandId, x, z);
+      // Fine-scale organic relief breaks up the perfectly smooth procedural surface.
+      // Keep displacement subtle so collision and traversal heights remain authoritative.
+      const edgeFade = Math.max(0, 1 - Math.pow(rad / radius, 5));
+      const microRelief = (Math.sin(x * 1.7 + Math.cos(z * 1.15)) * Math.cos(z * 1.55 - x * 0.42)) * 0.055 * edgeFade;
+      const y = baseY + microRelief;
       vertices.push(x, y, z);
       uvs.push(x / (radius * 2) + 0.5, z / (radius * 2) + 0.5);
 
@@ -1380,6 +1438,34 @@ function createObstacleMesh(
       crownTop.castShadow = true;
       crownTop.receiveShadow = true;
       g.add(crownTop);
+
+      // Layered canopy lobes create a broad, storybook tree silhouette instead of one simple blob.
+      for (let l = 0; l < 7; l++) {
+        const a = (l / 7) * Math.PI * 2;
+        const lobe = new THREE.Mesh(
+          reg.trackGeo(new THREE.IcosahedronGeometry(0.82 + (l % 3) * 0.1, 1)),
+          l % 2 === 0 ? leafMatB : leafMatA,
+        );
+        lobe.position.set(Math.cos(a) * 1.05, obs.height * 0.59 + (l % 3) * 0.22, Math.sin(a) * 1.05);
+        lobe.scale.set(1.08, 0.86 + (l % 2) * 0.12, 0.98);
+        lobe.rotation.set((l % 3) * 0.12, a, (l % 2 ? 1 : -1) * 0.1);
+        lobe.castShadow = true;
+        g.add(lobe);
+      }
+
+      // Exposed root buttresses visually anchor the trunk into the island soil.
+      for (let r = 0; r < 5; r++) {
+        const a = (r / 5) * Math.PI * 2;
+        const root = new THREE.Mesh(
+          reg.trackGeo(new THREE.CylinderGeometry(0.055, 0.19, 1.05, 7)),
+          barkMat,
+        );
+        root.position.set(Math.cos(a) * 0.48, 0.22, Math.sin(a) * 0.48);
+        root.rotation.z = Math.cos(a) * 0.72;
+        root.rotation.x = -Math.sin(a) * 0.72;
+        root.castShadow = true;
+        g.add(root);
+      }
 
       for (let i = 0; i < branchConfigs.length; i++) {
         const bc = branchConfigs[i]!;
@@ -1839,6 +1925,79 @@ export function buildIslandWorld3D(
   );
   group.add(skyDome);
 
+  // Art-directed distant vistas: use the existing AI Studio concept paintings as
+  // far-horizon matte paintings, while the playable terrain, props, enemies and Lexi
+  // remain real Three.js geometry in front of them. Four overlapping panels keep the
+  // horizon populated as the player orbits the camera on mobile.
+  const backdropAssets: Record<Island3DBlueprint["islandId"], readonly string[]> = {
+    welcome_island: [
+      "/assets/aistudio/1796929815696_5e3367c0.jpg",
+      "/assets/aistudio/1796929835133_ff6b5ff5.jpg",
+      "/assets/aistudio/1796929840295_f2722140.jpg",
+    ],
+    forest_of_words: [
+      "/assets/aistudio/1796929818077_7aef7c6a.jpg",
+      "/assets/aistudio/1796929815696_5e3367c0.jpg",
+      "/assets/aistudio/1796929840295_f2722140.jpg",
+    ],
+    crystal_mountain: [
+      "/assets/aistudio/1796929837730_ec6f550b.jpg",
+      "/assets/aistudio/1796929824098_f4b155e3.jpg",
+      "/assets/aistudio/1796929842671_db4a56a3.jpg",
+    ],
+    ocean_of_listening: [
+      "/assets/aistudio/1796929840295_f2722140.jpg",
+      "/assets/aistudio/1796929826778_8999e096.jpg",
+      "/assets/aistudio/1796929835133_ff6b5ff5.jpg",
+    ],
+    sentence_castle: [
+      "/assets/aistudio/1796929842671_db4a56a3.jpg",
+      "/assets/aistudio/1796929815696_5e3367c0.jpg",
+      "/assets/aistudio/1796929835133_ff6b5ff5.jpg",
+    ],
+    dragons_challenge: [
+      "/assets/aistudio/1796929821834_d161d354.jpg",
+      "/assets/aistudio/1796929845165_9a01460e.jpg",
+      "/assets/aistudio/1796929837730_ec6f550b.jpg",
+    ],
+    legendary_island: [
+      "/assets/aistudio/1796929845165_9a01460e.jpg",
+      "/assets/aistudio/1796929815696_5e3367c0.jpg",
+      "/assets/aistudio/1796929829342_55770fd6.jpg",
+    ],
+  };
+  const vistaGroup = new THREE.Group();
+  vistaGroup.name = "ArtDirectedDistantWorldVistas";
+  const vistaLoader = new THREE.TextureLoader();
+  const vistaPaths = backdropAssets[bp.islandId];
+  for (let panelIndex = 0; panelIndex < 4; panelIndex++) {
+    const texture = reg.trackTex(vistaLoader.load(vistaPaths[panelIndex % vistaPaths.length]!));
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = quality.maxAnisotropy;
+    const material = reg.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: texture,
+        color: "#ffffff",
+        transparent: true,
+        opacity: 0.94,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        fog: true,
+      }),
+    );
+    const panel = new THREE.Mesh(
+      reg.trackGeo(new THREE.PlaneGeometry(208, 117)),
+      material,
+    );
+    const angle = (panelIndex / 4) * Math.PI * 2;
+    panel.position.set(Math.sin(angle) * 110, 28, -Math.cos(angle) * 110);
+    panel.rotation.y = -angle;
+    panel.renderOrder = -1;
+    panel.frustumCulled = false;
+    vistaGroup.add(panel);
+  }
+  group.add(vistaGroup);
+
   const sunOrb = new THREE.Mesh(
     reg.trackGeo(new THREE.SphereGeometry(6.8, 18, 12)),
     reg.trackMat(new THREE.MeshBasicMaterial({ color: bp.palette.sunColor, fog: false })),
@@ -2261,7 +2420,7 @@ export function buildIslandWorld3D(
 
   // Dense Wind-Reactive Stylized Grass Tufts + Wildflowers + Mossy Pebbles (All InstancedMesh!)
   let windFoliage: THREE.InstancedMesh | null = null;
-  const grassCount = Math.round(310 * quality.foliageMultiplier);
+  const grassCount = Math.round(720 * quality.foliageMultiplier);
   if (grassCount > 0) {
     const bladeGeo = createCrossedGrassTuftGeo(reg);
     const bladeMat = reg.trackMat(
@@ -2326,7 +2485,7 @@ export function buildIslandWorld3D(
   }
 
   // Wildflower Clusters (InstancedMesh)
-  const flowerCount = Math.round(105 * quality.foliageMultiplier);
+  const flowerCount = Math.round(210 * quality.foliageMultiplier);
   if (flowerCount > 0 && bp.islandId !== "dragons_challenge") {
     const flGeo = createWildflowerGeo(reg);
     const flMat = reg.trackMat(new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.45, side: THREE.DoubleSide }));
@@ -2368,7 +2527,7 @@ export function buildIslandWorld3D(
   }
 
   // Scattered Ground Pebbles & Border Stones (InstancedMesh)
-  const pebbleCount = Math.round(75 * quality.foliageMultiplier);
+  const pebbleCount = Math.round(150 * quality.foliageMultiplier);
   if (pebbleCount > 0) {
     const pebGeo = reg.trackGeo(new THREE.DodecahedronGeometry(0.24, 0));
     const pebMat = reg.trackMat(
