@@ -383,10 +383,10 @@ export function createLexiFox3D(
 
   // Sculpted Flared Adventure Tunic Coat via LatheGeometry (organic waist taper & hem flare!)
   const tunicProfile = [
-    new THREE.Vector2(0.01, -0.08),
-    new THREE.Vector2(0.285, -0.07),
-    new THREE.Vector2(0.205, 0.08),
-    new THREE.Vector2(0.19, 0.23),
+    new THREE.Vector2(0.01, 0.12),
+    new THREE.Vector2(0.285, 0.12),
+    new THREE.Vector2(0.205, 0.20),
+    new THREE.Vector2(0.19, 0.29),
     new THREE.Vector2(0.255, 0.48),
     new THREE.Vector2(0.285, 0.62),
     new THREE.Vector2(0.01, 0.65),
@@ -399,7 +399,7 @@ export function createLexiFox3D(
   // Gold embroidered lower tunic trim ring
   const tunicTrim = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.295, 0.018, 8, 22)), goldMat);
   tunicTrim.rotation.x = Math.PI / 2;
-  tunicTrim.position.y = -0.04;
+  tunicTrim.position.y = 0.12;
   bodyPivot.add(tunicTrim);
 
   // Layered fluffy cream chest ruff above vest neckline
@@ -675,9 +675,9 @@ export function createLexiFox3D(
     const leg = new THREE.Group();
     // Longer, clearly separated upright legs: the silhouette must read as a
     // two-legged fox adventurer, never as a fox running on all fours.
-    leg.position.set(side * 0.19, 0, 0.075);
-    const thigh = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.074, 0.24, 12, 14)), trousersMat);
-    thigh.position.y = -0.17;
+    leg.position.set(side * 0.235, 0, 0.075);
+    const thigh = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.078, 0.36, 12, 14)), trousersMat);
+    thigh.position.y = -0.15;
     thigh.castShadow = true;
     const knee = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.068, 14, 12)), trousersMat);
     knee.position.set(0, -0.29, 0.012);
