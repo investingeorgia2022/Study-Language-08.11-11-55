@@ -698,7 +698,7 @@ export function WordQuest3DAdventure({
             foxActions.set(key, foxMixer.clipAction(clip));
           }
           // Start in a true idle loop; movement states switch to the authored walk/trot.
-          const idleAction = foxActions.get("idle");
+          const idleAction = getFoxAction("idle");
           if (idleAction) {
             idleAction.reset().setLoop(THREE.LoopRepeat, Infinity).play();
             activeFoxClipName = "idle";
@@ -710,15 +710,19 @@ export function WordQuest3DAdventure({
         },
       );
 
+      const getFoxAction = (name: string) =>
+        foxActions.get(name) ??
+        [...foxActions.entries()].find(([key]) => key.endsWith(name) || key.includes(name))?.[1];
+
       const setFoxAnimation = (state: string) => {
         if (!foxMixer || foxActions.size === 0) return;
         const targetName =
           state === "walking" ? "walk" :
           state === "running" ? "trot" :
           state === "interaction" ? "graze" : "idle";
-        const next = foxActions.get(targetName) ?? foxActions.get("idle");
+        const next = getFoxAction(targetName) ?? getFoxAction("idle");
         if (!next || activeFoxClipName === targetName) return;
-        const previous = foxActions.get(activeFoxClipName);
+        const previous = getFoxAction(activeFoxClipName);
         next.reset().setLoop(THREE.LoopRepeat, Infinity).fadeIn(0.2).play();
         previous?.fadeOut(0.2);
         activeFoxClipName = targetName;
