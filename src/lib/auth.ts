@@ -1,87 +1,83 @@
 
-// Signed-in user for the whole app. One auth listener, started from __root.
 import { useSyncExternalStore } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 
-type S = { ready: boolean; user: User | null };
-
-const SERVER: S = { ready: false, user: null };
-
-let state: S = SERVER;
-let started = false;
-
-const subs = new Set<() => void>();
-
-const set = (n: S) => {
-  state = n;
-  subs.forEach((f) => f());
+type AuthState = {
+  ready: boolean;
+  user: User | null;
 };
 
-export function startAuth(onChange: (event: string) => void): () => void {
-  if (started) return () => {};
+const SERVER_STATE: AuthState = {
+  ready: false,
+  user: null,
+};
 
-  started = true;
-  let active = true;
-  let settledByEvent = false;
+let state: AuthState = SERVER_STATE;
+let started = false;
+let onAuthEvent: (event: string) => void = () => {};
 
-  void supabase.auth
-    .getUser()
-    .then(({ data }) => {
-      if (active && !settledByEvent) {
-        set({ ready: true, user: data.user ?? null });
-      }
-    })
-    .catch(() => {
-      if (active && !settledByEvent) {
-        set({ ready: true, user: null });
-      }
-    });
+const subscribers = new Set<() => void>();
 
-  const { data } = supabase.auth.onAuthStateChange((event, session) => {
-    const allowedEvents = [
-      "INITIAL_SESSION",
-      "SIGNED_IN",
-      "SIGNED_OUT",
-      "USER_UPDATED",
-      "PASSWORD_RECOVERY",
-      "TOKEN_REFRESHED",
-    ];
-
-    if (!allowedEvents.includes(event)) return;
-
-    settledByEvent = true;
-
-    set({
-      ready: true,
-      user: session?.user ?? null,
-    });
-
-    onChange(event);
-  });
-
-  return () => {
-    active = false;
-    data.subscription.unsubscribe();
-    started = false;
-  };
+function setAuthState(next: AuthState) {
+  state = next;
+  subscribers.forEach((callback) => callback());
 }
 
-export function useAuth(): S {
+export function startAuth(
+  onChange: (event: string) => void,
+): () => void {
+  onAuthEvent = onChange;
+
+  if (!started) {
+    started = true;
+
+    supabase.auth.onAuthStateChange((event, session) => {
+      const allowedEvents = [
+        "INITIAL_SESSION",
+        "SIGNED_IN",
+        "SIGNED_OUT",
+        "USER_UPDATED",
+        "PASSWORD_RECOVERY",
+        "TOKEN_REFRESHED",
+      ];
+
+      if (!allowedEvents.includes(event)) return;
+
+      setAuthState({
+        ready: true,
+        user: session?.user ?? null,
+      });
+
+      onAuthEvent(event);
+    });
+  }
+
+  // Do not unsubscribe during React StrictMode cleanup.
+  return () => {};
+}
+
+export function useAuth(): AuthState {
   return useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
+    (callback) => {
+      subscribers.add(callback);
+      return () => subscribers.delete(callback);
     },
     () => state,
-    () => SERVER,
+    () => SERVER_STATE,
   );
 }
 
-/** Same-origin path only; anything else falls back to /exchange. */
-export function safePath(p: string | undefined) {
-  return p && p.startsWith("/") && !p.startsWith("//")
-    ? p
-    : "/exchange";
-}
+export function safePath(path: string | undefined): string {
+  if (
+    path &&
+    path.startsWith("/") &&
+    !path.startsWith("//") &&
+    !path.includes("\\")
+  ) {
+    return path;
+  }
 
+  return "/exchange";
+}
+2
