@@ -224,6 +224,45 @@ function createFlaredTrunkGeo(
   return geo;
 }
 
+
+// Smooth tapered organic surface swept along a Catmull-Rom spine.
+// Unlike stacked primitives, each section flows continuously into the next.
+function createTaperedOrganicTube(
+  reg: DisposableRegistry,
+  points: THREE.Vector3[],
+  radii: number[],
+  radialSegments = 18,
+  tubularSegments = 48,
+): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3(points);
+  const frames = curve.computeFrenetFrames(tubularSegments, false);
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let i = 0; i <= tubularSegments; i++) {
+    const t = i / tubularSegments;
+    const scaled = t * (radii.length - 1);
+    const ri = Math.min(radii.length - 2, Math.floor(scaled));
+    const radius = THREE.MathUtils.lerp(radii[ri]!, radii[ri + 1]!, scaled - ri);
+    const center = curve.getPointAt(t);
+    for (let j = 0; j <= radialSegments; j++) {
+      const a = (j / radialSegments) * Math.PI * 2;
+      const offset = frames.normals[i]!.clone().multiplyScalar(Math.cos(a) * radius)
+        .addScaledVector(frames.binormals[i]!, Math.sin(a) * radius);
+      positions.push(center.x + offset.x, center.y + offset.y, center.z + offset.z);
+      if (i < tubularSegments && j < radialSegments) {
+        const a0 = i * (radialSegments + 1) + j;
+        const b0 = a0 + radialSegments + 1;
+        indices.push(a0, b0, a0 + 1, b0, b0 + 1, a0 + 1);
+      }
+    }
+  }
+  const geo = reg.trackGeo(new THREE.BufferGeometry());
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 // ---- Lexi the Fox AAA 3D Articulated Hero Rig ----
 
 export interface LexiFox3DRig {
@@ -3014,28 +3053,50 @@ export function buildIslandWorld3D(
       }
       body.add(torso, core, head);
     } else if (b.kind === "fire_dragon") {
-      // Ignis the Fire Dragon — Articulated Upper/Lower Jaws, Ribbed Wing Spars, Segmented Tail & Flame Cone!
-      const torso = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(1.25, 2.2, 10, 14)), mainMat);
-      torso.rotation.x = Math.PI * 0.34;
-      torso.position.y = 2.25;
+      // Ignis: continuous sculpted silhouette built from tapered organic skin surfaces.
+      // Torso, shoulder and tail root now flow as one mesh instead of capsule segments.
+      const torso = new THREE.Mesh(createTaperedOrganicTube(reg, [
+        new THREE.Vector3(0, 1.72, -2.45),
+        new THREE.Vector3(0, 1.98, -1.72),
+        new THREE.Vector3(0, 2.18, -0.82),
+        new THREE.Vector3(0, 2.22, 0.05),
+        new THREE.Vector3(0, 2.45, 0.82),
+        new THREE.Vector3(0, 2.92, 1.34),
+      ], [0.12, 0.46, 0.86, 0.94, 0.7, 0.42], 24, 64), mainMat);
       torso.castShadow = true;
+      torso.receiveShadow = true;
 
-      const magmaChest = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.96, 12, 10)), accMat);
-      magmaChest.position.set(0, 2.2, 0.88);
-      magmaChest.scale.set(0.9, 1.15, 0.65);
+      const magmaChest = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.82, 24, 18)), accMat);
+      magmaChest.position.set(0, 2.22, 0.72);
+      magmaChest.scale.set(0.9, 1.12, 0.58);
 
-      const neck = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.55, 1.3, 8, 10)), mainMat);
-      neck.position.set(0, 3.3, 1.1);
-      neck.rotation.x = 0.45;
+      const neck = new THREE.Mesh(createTaperedOrganicTube(reg, [
+        new THREE.Vector3(0, 2.7, 0.92),
+        new THREE.Vector3(0, 3.08, 1.28),
+        new THREE.Vector3(0, 3.48, 1.62),
+        new THREE.Vector3(0, 3.72, 1.98),
+      ], [0.48, 0.42, 0.34, 0.29], 20, 40), mainMat);
+      neck.castShadow = true;
 
-      const upperJaw = new THREE.Mesh(createRoundedBoxGeo(reg, 1.1, 0.62, 1.65, 0.14), mainMat);
-      upperJaw.position.set(0, 4.0, 1.95);
-      const lowerJaw = new THREE.Mesh(createRoundedBoxGeo(reg, 0.88, 0.34, 1.42, 0.08), mainMat);
-      lowerJaw.position.set(0, 3.55, 1.88);
-      lowerJaw.rotation.x = 0.22;
+      // Rounded skull and a tapered muzzle replace the old block-shaped jaws.
+      const dragonSkull = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.48, 28, 22)), mainMat);
+      dragonSkull.position.set(0, 3.78, 2.0);
+      dragonSkull.scale.set(1.08, 0.82, 1.12);
+      dragonSkull.castShadow = true;
+      const upperJaw = new THREE.Mesh(createTaperedOrganicTube(reg, [
+        new THREE.Vector3(0, 3.68, 2.16),
+        new THREE.Vector3(0, 3.57, 2.48),
+        new THREE.Vector3(0, 3.48, 2.78),
+      ], [0.28, 0.23, 0.12], 16, 24), mainMat);
+      const lowerJaw = new THREE.Mesh(createTaperedOrganicTube(reg, [
+        new THREE.Vector3(0, 3.38, 2.2),
+        new THREE.Vector3(0, 3.34, 2.48),
+        new THREE.Vector3(0, 3.38, 2.7),
+      ], [0.19, 0.16, 0.07], 14, 20), mainMat);
 
-      const crest = new THREE.Mesh(reg.trackGeo(new THREE.OctahedronGeometry(0.48, 0)), accMat);
-      crest.position.set(0, 4.45, 1.45);
+      const crest = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.22, 18, 14)), accMat);
+      crest.position.set(0, 4.13, 1.82);
+      crest.scale.set(0.8, 1.35, 0.8);
 
       for (const side of [-1, 1] as const) {
         const horn = new THREE.Mesh(reg.trackGeo(new THREE.ConeGeometry(0.19, 1.15, 7)), accMat);
@@ -3048,25 +3109,29 @@ export function buildIslandWorld3D(
         body.add(horn, eye, leg);
       }
 
-      // Segmented curved dragon tail
-      for (let t = 0; t < 4; t++) {
-        const tSeg = new THREE.Mesh(
-          reg.trackGeo(new THREE.ConeGeometry(0.62 - t * 0.12, 1.1, 8)),
-          t === 3 ? accMat : mainMat,
-        );
-        tSeg.position.set(0, 1.3 - t * 0.22, -1.5 - t * 0.85);
-        tSeg.rotation.x = -Math.PI * 0.65;
-        body.add(tSeg);
-      }
+      // Long tapered tail continues organically from the rear of the torso.
+      const tailTip = new THREE.Mesh(createTaperedOrganicTube(reg, [
+        new THREE.Vector3(0, 1.72, -2.18),
+        new THREE.Vector3(0.12, 1.42, -2.72),
+        new THREE.Vector3(0.3, 1.08, -3.28),
+        new THREE.Vector3(0.48, 0.88, -3.82),
+        new THREE.Vector3(0.62, 0.94, -4.25),
+      ], [0.3, 0.24, 0.16, 0.09, 0.012], 16, 42), mainMat);
+      tailTip.castShadow = true;
+      const tailFlare = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.2, 18, 14)), accMat);
+      tailFlare.position.set(0.62, 0.94, -4.2);
+      tailFlare.scale.set(0.55, 0.7, 1.8);
 
+      // Curved, scalloped wing membrane: swept outer edge and concave trailing edge.
       const wingShape = new THREE.Shape();
       wingShape.moveTo(0, 0);
-      wingShape.lineTo(4.1, 1.8);
-      wingShape.lineTo(3.4, -0.45);
-      wingShape.lineTo(1.9, -0.95);
-      wingShape.lineTo(0, -0.32);
+      wingShape.quadraticCurveTo(1.1, 1.55, 4.05, 1.92);
+      wingShape.quadraticCurveTo(3.92, 1.08, 3.45, 0.18);
+      wingShape.quadraticCurveTo(3.05, 0.62, 2.78, -0.52);
+      wingShape.quadraticCurveTo(2.28, 0.12, 1.88, -0.96);
+      wingShape.quadraticCurveTo(1.2, -0.22, 0, -0.32);
       wingShape.closePath();
-      const wingGeo = reg.trackGeo(new THREE.ShapeGeometry(wingShape));
+      const wingGeo = reg.trackGeo(new THREE.ShapeGeometry(wingShape, 18));
       const wingMat = reg.trackMat(
         new THREE.MeshStandardMaterial({
           color: "#b91c1c",
@@ -3099,7 +3164,7 @@ export function buildIslandWorld3D(
       breathCone.rotation.x = -Math.PI * 0.55;
       breathCone.position.set(0, 2.6, 3.9);
 
-      body.add(torso, magmaChest, neck, upperJaw, lowerJaw, crest, wingL, wingR, breathCone);
+      body.add(torso, magmaChest, neck, dragonSkull, upperJaw, lowerJaw, crest, tailTip, tailFlare, wingL, wingR, breathCone);
     } else {
       const core = new THREE.Mesh(reg.trackGeo(new THREE.OctahedronGeometry(1.6, 1)), mainMat);
       core.position.y = 2.75;
