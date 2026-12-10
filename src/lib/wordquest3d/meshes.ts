@@ -1872,6 +1872,79 @@ export function buildIslandWorld3D(
   );
   group.add(skyDome);
 
+  // Art-directed distant vistas: use the existing AI Studio concept paintings as
+  // far-horizon matte paintings, while the playable terrain, props, enemies and Lexi
+  // remain real Three.js geometry in front of them. Four overlapping panels keep the
+  // horizon populated as the player orbits the camera on mobile.
+  const backdropAssets: Record<Island3DBlueprint["islandId"], readonly string[]> = {
+    welcome_island: [
+      "/assets/aistudio/1796929815696_5e3367c0.jpg",
+      "/assets/aistudio/1796929835133_ff6b5ff5.jpg",
+      "/assets/aistudio/1796929840295_f2722140.jpg",
+    ],
+    forest_of_words: [
+      "/assets/aistudio/1796929818077_7aef7c6a.jpg",
+      "/assets/aistudio/1796929815696_5e3367c0.jpg",
+      "/assets/aistudio/1796929840295_f2722140.jpg",
+    ],
+    crystal_mountain: [
+      "/assets/aistudio/1796929837730_ec6f550b.jpg",
+      "/assets/aistudio/1796929824098_f4b155e3.jpg",
+      "/assets/aistudio/1796929842671_db4a56a3.jpg",
+    ],
+    ocean_of_listening: [
+      "/assets/aistudio/1796929840295_f2722140.jpg",
+      "/assets/aistudio/1796929826778_8999e096.jpg",
+      "/assets/aistudio/1796929835133_ff6b5ff5.jpg",
+    ],
+    sentence_castle: [
+      "/assets/aistudio/1796929842671_db4a56a3.jpg",
+      "/assets/aistudio/1796929815696_5e3367c0.jpg",
+      "/assets/aistudio/1796929835133_ff6b5ff5.jpg",
+    ],
+    dragons_challenge: [
+      "/assets/aistudio/1796929821834_d161d354.jpg",
+      "/assets/aistudio/1796929845165_9a01460e.jpg",
+      "/assets/aistudio/1796929837730_ec6f550b.jpg",
+    ],
+    legendary_island: [
+      "/assets/aistudio/1796929845165_9a01460e.jpg",
+      "/assets/aistudio/1796929815696_5e3367c0.jpg",
+      "/assets/aistudio/1796929829342_55770fd6.jpg",
+    ],
+  };
+  const vistaGroup = new THREE.Group();
+  vistaGroup.name = "ArtDirectedDistantWorldVistas";
+  const vistaLoader = new THREE.TextureLoader();
+  const vistaPaths = backdropAssets[bp.islandId];
+  for (let panelIndex = 0; panelIndex < 4; panelIndex++) {
+    const texture = reg.trackTex(vistaLoader.load(vistaPaths[panelIndex % vistaPaths.length]!));
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = quality.maxAnisotropy;
+    const material = reg.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: texture,
+        color: "#ffffff",
+        transparent: true,
+        opacity: 0.94,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        fog: true,
+      }),
+    );
+    const panel = new THREE.Mesh(
+      reg.trackGeo(new THREE.PlaneGeometry(208, 117)),
+      material,
+    );
+    const angle = (panelIndex / 4) * Math.PI * 2;
+    panel.position.set(Math.sin(angle) * 110, 28, -Math.cos(angle) * 110);
+    panel.rotation.y = -angle;
+    panel.renderOrder = -1;
+    panel.frustumCulled = false;
+    vistaGroup.add(panel);
+  }
+  group.add(vistaGroup);
+
   const sunOrb = new THREE.Mesh(
     reg.trackGeo(new THREE.SphereGeometry(6.8, 18, 12)),
     reg.trackMat(new THREE.MeshBasicMaterial({ color: bp.palette.sunColor, fog: false })),
