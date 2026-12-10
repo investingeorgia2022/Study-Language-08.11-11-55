@@ -529,18 +529,19 @@ export function WordQuest3DAdventure({
       // portal energy, lanterns and treasure highlights glow without washing out the world.
       // Keep the direct renderer path on software GPUs / eco mode for reliable Android fallback.
       let composer: EffectComposer | null = null;
+      let bloomPass: UnrealBloomPass | null = null;
+      const baseBloomStrength = quality.tier === "high" ? 0.58 : 0.34;
       if (!isSoftwareGl && quality.tier !== "eco") {
         try {
           composer = new EffectComposer(renderer);
           composer.addPass(new RenderPass(scene, camera));
-          composer.addPass(
-            new UnrealBloomPass(
-              new THREE.Vector2(width, height),
-              quality.tier === "high" ? 0.58 : 0.34,
-              0.62,
-              quality.tier === "high" ? 0.84 : 0.9,
-            ),
+          bloomPass = new UnrealBloomPass(
+            new THREE.Vector2(width, height),
+            baseBloomStrength,
+            0.62,
+            quality.tier === "high" ? 0.84 : 0.9,
           );
+          composer.addPass(bloomPass);
           composer.addPass(new OutputPass());
           composer.setSize(width, height);
         } catch {
@@ -783,6 +784,14 @@ export function WordQuest3DAdventure({
             em.body.position.y = 0.65 + Math.abs(Math.sin(sim.elapsed * 4.5)) * 0.25;
             em.body.scale.setScalar(en.hitTimer > 0 ? 1.24 : 1.0);
           }
+        }
+
+        // Boss encounters intensify magical highlights; telegraph attacks get a brief cinematic energy lift.
+        if (bloomPass) {
+          const bossActive = Boolean(sim.boss && !sim.boss.defeated);
+          bloomPass.strength = bossActive
+            ? sim.boss?.phase === "telegraph" ? baseBloomStrength + 0.22 : baseBloomStrength + 0.1
+            : baseBloomStrength;
         }
 
         // Sync 3D Boss + Telegraph Ring + Wings/Rings + Ignis Fire Breath Cone
