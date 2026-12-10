@@ -2530,3 +2530,756 @@ export function buildIslandWorld3D(
         : bp.islandId === "legendary_island"
           ? ["#fde047", "#fbbf24", "#c7d2fe"]
           : ["#fb7185", "#facc15", "#ffffff", "#60a5fa", "#f472b6"];
+    let placed = 0;
+    for (let i = 0; i < flowerCount * 3 && placed < flowerCount; i++) {
+      const ang = i * 2.39996 + 0.8;
+      const rad = 3.2 + ((i * 5.31) % (bp.radius - 4.8));
+      const fx = Math.cos(ang) * rad;
+      const fz = Math.sin(ang) * rad;
+      const fy = groundHeightAt(bp.islandId, fx, fz);
+      if (fy < 0.2) continue;
+      if (Math.abs(fx - Math.sin(fz * 0.16) * 1.4) < 2.0) continue;
+
+      dummy.position.set(fx, fy - 0.02, fz);
+      const s = 0.78 + ((i * 13) % 7) * 0.08;
+      dummy.scale.set(s, s, s);
+      dummy.rotation.y = (i * 0.9) % (Math.PI * 2);
+      dummy.updateMatrix();
+      flowers.setMatrixAt(placed, dummy.matrix);
+      tmpCol.set(flColors[placed % flColors.length]!);
+      flowers.setColorAt(placed, tmpCol);
+      placed++;
+    }
+    flowers.count = placed;
+    flowers.instanceMatrix.needsUpdate = true;
+    if (flowers.instanceColor) flowers.instanceColor.needsUpdate = true;
+    flowers.computeBoundingSphere();
+    group.add(flowers);
+  }
+
+  // Scattered Ground Pebbles & Border Stones (InstancedMesh)
+  const pebbleCount = Math.round(150 * quality.foliageMultiplier);
+  if (pebbleCount > 0) {
+    const pebGeo = reg.trackGeo(new THREE.DodecahedronGeometry(0.24, 0));
+    const pebMat = reg.trackMat(
+      new THREE.MeshStandardMaterial({ color: bp.palette.cliffStone, roughness: 0.88, flatShading: true }),
+    );
+    const pebbles = new THREE.InstancedMesh(pebGeo, pebMat, pebbleCount);
+    const dummy = new THREE.Object3D();
+    let placed = 0;
+    for (let i = 0; i < pebbleCount * 3 && placed < pebbleCount; i++) {
+      const ang = i * 1.91;
+      const rad = 2.5 + ((i * 4.77) % (bp.radius - 3.8));
+      const px = Math.cos(ang) * rad;
+      const pz = Math.sin(ang) * rad;
+      const py = groundHeightAt(bp.islandId, px, pz);
+      if (py < 0.1) continue;
+      dummy.position.set(px, py + 0.02, pz);
+      dummy.rotation.set(i * 0.5, i * 1.2, 0);
+      dummy.scale.set(1.2, 0.58, 0.95);
+      dummy.updateMatrix();
+      pebbles.setMatrixAt(placed, dummy.matrix);
+      placed++;
+    }
+    pebbles.count = placed;
+    pebbles.instanceMatrix.needsUpdate = true;
+    pebbles.computeBoundingSphere();
+    group.add(pebbles);
+  }
+
+  // Arched Masonry / Timber Bridges with Stone Piers & Glowing Fire Braziers!
+  const bridgeMeshes = new Map<string, { mesh: THREE.Object3D; baseY: number }>();
+  const stoneBridgeMat = reg.trackMat(
+    new THREE.MeshStandardMaterial({ map: cobble.map, bumpMap: cobble.bumpMap, bumpScale: 0.1, roughness: 0.78 }),
+  );
+  const timberBridgeMat = reg.trackMat(
+    new THREE.MeshStandardMaterial({ map: plank.map, bumpMap: plank.bumpMap, bumpScale: 0.08, roughness: 0.74 }),
+  );
+  const magicTintMat = reg.trackMat(
+    new THREE.MeshStandardMaterial({
+      map: cobble.map,
+      color: "#7dd3fc",
+      emissive: "#0284c7",
+      emissiveIntensity: 0.25,
+      roughness: 0.55,
+    }),
+  );
+  const brazierFlameMat = reg.trackMat(new THREE.MeshBasicMaterial({ color: "#fb923c" }));
+
+  for (const br of bp.bridges) {
+    const brGroup = new THREE.Group();
+    brGroup.position.set(br.x, br.y - 0.14, br.z);
+    const w = br.axis === "z" ? br.width : br.length;
+    const d = br.axis === "z" ? br.length : br.width;
+    const deckMat = br.requiresUnlock ? magicTintMat : timberBridgeMat;
+
+    // Main bridge deck (walkable surface!)
+    const deck = new THREE.Mesh(createRoundedBoxGeo(reg, w, 0.32, d, 0.05), deckMat);
+    deck.receiveShadow = true;
+    deck.castShadow = true;
+    brGroup.add(deck);
+
+    // Carved masonry arch girders beneath deck + stone river piers
+    for (const side of [-1, 1] as const) {
+      const archBeam = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(d * 0.42, 0.24, 8, 18, Math.PI)), stoneBridgeMat);
+      archBeam.rotation.y = Math.PI / 2;
+      archBeam.position.set(side * (w * 0.44), -0.85, 0);
+      brGroup.add(archBeam);
+
+      // Stone balustrade parapet + end pillars with glowing fire braziers
+      const parapet = new THREE.Mesh(createRoundedBoxGeo(reg, 0.26, 0.44, d, 0.04), stoneBridgeMat);
+      parapet.position.set(side * (w * 0.47), 0.34, 0);
+      parapet.castShadow = true;
+      brGroup.add(parapet);
+
+      for (const endZ of [-1, 1] as const) {
+        const endPost = new THREE.Mesh(createRoundedBoxGeo(reg, 0.46, 0.92, 0.46, 0.05), stoneBridgeMat);
+        endPost.position.set(side * (w * 0.47), 0.54, endZ * (d * 0.45));
+        endPost.castShadow = true;
+        const bowl = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.24, 0.14, 0.18, 8)), stoneBridgeMat);
+        bowl.position.set(side * (w * 0.47), 1.04, endZ * (d * 0.45));
+        const flame = new THREE.Mesh(reg.trackGeo(new THREE.ConeGeometry(0.16, 0.38, 7)), brazierFlameMat);
+        flame.position.set(side * (w * 0.47), 1.24, endZ * (d * 0.45));
+        flickerFlames.push(flame);
+        brGroup.add(endPost, bowl, flame);
+      }
+    }
+
+    group.add(brGroup);
+    bridgeMeshes.set(br.id, { mesh: brGroup, baseY: br.y - 0.14 });
+  }
+
+  // Ornate Magical Rune Gates
+  const gateMeshes = new Map<string, { root: THREE.Group; bars: THREE.Group; runeCrystal: THREE.Mesh }>();
+  const gatePostMat = reg.trackMat(new THREE.MeshStandardMaterial({ map: cobble.map, bumpMap: cobble.bumpMap, bumpScale: 0.1, roughness: 0.65 }));
+  const gateBarMat = reg.trackMat(
+    new THREE.MeshStandardMaterial({
+      color: "#fbbf24",
+      emissive: "#d97706",
+      emissiveIntensity: 0.55,
+      metalness: 0.78,
+      roughness: 0.22,
+    }),
+  );
+  const keystoneMat = reg.trackMat(
+    new THREE.MeshStandardMaterial({ color: "#38bdf8", emissive: "#0284c7", emissiveIntensity: 1.1 }),
+  );
+  for (const gate of bp.gates) {
+    const gr = new THREE.Group();
+    const gy = groundHeightAt(bp.islandId, gate.x, gate.z);
+    gr.position.set(gate.x, gy, gate.z);
+    if (gate.axis === "x") gr.rotation.y = Math.PI / 2;
+
+    for (const side of [-1, 1] as const) {
+      const plinth = new THREE.Mesh(createRoundedBoxGeo(reg, 1.25, 0.55, 1.25, 0.06), gatePostMat);
+      plinth.position.set(side * (gate.width * 0.52), 0.27, 0);
+      const pillar = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.42, 0.55, 4.2, 10)), gatePostMat);
+      pillar.position.set(side * (gate.width * 0.52), 2.1, 0);
+      pillar.castShadow = true;
+      gr.add(plinth, pillar);
+    }
+    const topBeam = new THREE.Mesh(createRoundedBoxGeo(reg, gate.width + 1.5, 0.78, 1.15, 0.08), gatePostMat);
+    topBeam.position.y = 4.15;
+    gr.add(topBeam);
+
+    const runeCrystal = new THREE.Mesh(reg.trackGeo(new THREE.OctahedronGeometry(0.46, 0)), keystoneMat);
+    runeCrystal.position.set(0, 4.82, 0);
+    gr.add(runeCrystal);
+
+    const bars = new THREE.Group();
+    for (let bx = -1.8; bx <= 1.8; bx += 0.9) {
+      const bar = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 3.6, 8)), gateBarMat);
+      bar.position.set(bx, 1.8, 0);
+      bars.add(bar);
+    }
+    gr.add(bars);
+    group.add(gr);
+    gateMeshes.set(gate.id, { root: gr, bars, runeCrystal });
+  }
+
+  // Collectibles (Star-Embossed Gold Coins, Glowing Gems, Golden Keys)
+  const collectibleMeshes = new Map<string, THREE.Group>();
+  const coinGeo = reg.trackGeo(new THREE.CylinderGeometry(0.46, 0.46, 0.12, 20));
+  const crystalGeo = reg.trackGeo(new THREE.OctahedronGeometry(0.48, 0));
+  const coinMat = reg.trackMat(
+    new THREE.MeshStandardMaterial({
+      map: coinTex,
+      color: "#fde047",
+      emissive: "#d97706",
+      emissiveIntensity: 0.42,
+      metalness: 0.78,
+      roughness: 0.2,
+    }),
+  );
+  const cryMat = reg.trackMat(
+    new THREE.MeshStandardMaterial({
+      color: "#38bdf8",
+      emissive: "#0ea5e9",
+      emissiveIntensity: 0.85,
+      metalness: 0.25,
+      roughness: 0.12,
+    }),
+  );
+  const keyMat = reg.trackMat(
+    new THREE.MeshStandardMaterial({
+      color: "#fef08a",
+      emissive: "#f59e0b",
+      emissiveIntensity: 0.82,
+      metalness: 0.85,
+      roughness: 0.16,
+    }),
+  );
+
+  for (const col of bp.collectibles) {
+    const cg = new THREE.Group();
+    const cy = groundHeightAt(bp.islandId, col.x, col.z) + (col.yOffset ?? 0.95);
+    cg.position.set(col.x, cy, col.z);
+
+    if (col.kind === "coin") {
+      const m = new THREE.Mesh(coinGeo, coinMat);
+      m.rotation.z = Math.PI / 2;
+      cg.add(m);
+    } else if (col.kind === "crystal") {
+      const m = new THREE.Mesh(crystalGeo, cryMat);
+      m.scale.set(0.88, 1.4, 0.88);
+      cg.add(m);
+    } else {
+      const ring = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.25, 0.06, 8, 18)), keyMat);
+      ring.position.y = 0.26;
+      const shaft = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 0.58, 8)), keyMat);
+      shaft.position.y = -0.1;
+      const tooth = new THREE.Mesh(reg.trackGeo(new THREE.BoxGeometry(0.22, 0.1, 0.08)), keyMat);
+      tooth.position.set(0.13, -0.3, 0);
+      cg.add(ring, shaft, tooth);
+    }
+    group.add(cg);
+    collectibleMeshes.set(col.id, cg);
+  }
+
+  // Ornate Fantasy Treasure Chests (Beveled Wood + Gold Trim + Gem Lock + Light Beam)
+  const chestMeshes = new Map<string, { root: THREE.Group; lidPivot: THREE.Group; glow: THREE.Mesh; beam: THREE.Mesh }>();
+  const chestWoodMat = reg.trackMat(new THREE.MeshStandardMaterial({ color: "#581c87", roughness: 0.55, metalness: 0.16 }));
+  const chestGoldMat = reg.trackMat(
+    new THREE.MeshStandardMaterial({ color: "#fbbf24", emissive: "#b45309", emissiveIntensity: 0.25, metalness: 0.85, roughness: 0.22 }),
+  );
+  for (const ch of bp.chests) {
+    const root = new THREE.Group();
+    root.position.set(ch.x, groundHeightAt(bp.islandId, ch.x, ch.z), ch.z);
+    const base = new THREE.Mesh(createRoundedBoxGeo(reg, 1.42, 0.72, 0.96, 0.06), chestWoodMat);
+    base.position.y = 0.36;
+    base.castShadow = true;
+    const trim = new THREE.Mesh(createRoundedBoxGeo(reg, 1.46, 0.14, 1.0, 0.03), chestGoldMat);
+    trim.position.y = 0.66;
+    const gemLock = new THREE.Mesh(reg.trackGeo(new THREE.OctahedronGeometry(0.16, 0)), keystoneMat);
+    gemLock.position.set(0, 0.56, 0.52);
+    root.add(base, trim, gemLock);
+
+    const lidPivot = new THREE.Group();
+    lidPivot.position.set(0, 0.72, -0.48);
+    const lid = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.48, 0.48, 1.44, 12, 1, false, 0, Math.PI)), chestGoldMat);
+    lid.rotation.z = Math.PI / 2;
+    lid.position.set(0, 0, 0.48);
+    lidPivot.add(lid);
+    root.add(lidPivot);
+
+    const glow = new THREE.Mesh(
+      reg.trackGeo(new THREE.SphereGeometry(0.55, 12, 8)),
+      reg.trackMat(new THREE.MeshBasicMaterial({ color: "#fde047", transparent: true, opacity: 0 })),
+    );
+    glow.position.y = 0.88;
+    const beam = new THREE.Mesh(
+      reg.trackGeo(new THREE.CylinderGeometry(0.75, 0.35, 4.2, 12, 1, true)),
+      reg.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: "#fde047",
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        }),
+      ),
+    );
+    beam.position.y = 2.6;
+    root.add(glow, beam);
+    group.add(root);
+    chestMeshes.set(ch.id, { root, lidPivot, glow, beam });
+  }
+
+  // Sculpted Fantasy NPC Companions (Cloak + Scarf + Eyes + Staff/Satchel + Quest Crystal Marker)
+  const npcMeshes = new Map<string, { root: THREE.Group; marker: THREE.Mesh }>();
+  const markerMat = reg.trackMat(
+    new THREE.MeshStandardMaterial({ color: "#fde047", emissive: "#f59e0b", emissiveIntensity: 0.95 }),
+  );
+  const npcEyeMat = reg.trackMat(new THREE.MeshBasicMaterial({ color: "#0f172a" }));
+  for (const npc of bp.npcs) {
+    const root = new THREE.Group();
+    root.position.set(npc.x, groundHeightAt(bp.islandId, npc.x, npc.z), npc.z);
+    const cloakMat = reg.trackMat(new THREE.MeshStandardMaterial({ color: npc.color, roughness: 0.56 }));
+    const accMat = reg.trackMat(new THREE.MeshStandardMaterial({ color: npc.accentColor, roughness: 0.38 }));
+
+    const robeProfile = [
+      new THREE.Vector2(0.56, 0),
+      new THREE.Vector2(0.45, 0.55),
+      new THREE.Vector2(0.28, 1.15),
+      new THREE.Vector2(0.22, 1.38),
+    ];
+    const robe = new THREE.Mesh(reg.trackGeo(new THREE.LatheGeometry(robeProfile, 14)), cloakMat);
+    robe.castShadow = true;
+    const head = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.33, 14, 12)), accMat);
+    head.position.y = 1.56;
+    head.castShadow = true;
+    const hat = new THREE.Mesh(reg.trackGeo(new THREE.ConeGeometry(0.46, 0.58, 12)), cloakMat);
+    hat.position.y = 1.98;
+
+    for (const side of [-1, 1] as const) {
+      const eye = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.055, 8, 8)), npcEyeMat);
+      eye.position.set(side * 0.12, 1.58, 0.29);
+      root.add(eye);
+    }
+
+    const halo = new THREE.Mesh(
+      reg.trackGeo(new THREE.RingGeometry(0.68, 0.78, 24)),
+      reg.trackMat(new THREE.MeshBasicMaterial({ color: npc.accentColor, transparent: true, opacity: 0.45, side: THREE.DoubleSide })),
+    );
+    halo.rotation.x = -Math.PI / 2;
+    halo.position.y = 0.04;
+    const marker = new THREE.Mesh(reg.trackGeo(new THREE.OctahedronGeometry(0.24, 0)), markerMat);
+    marker.position.y = 2.65;
+    root.add(robe, head, hat, halo, marker);
+    group.add(root);
+    npcMeshes.set(npc.id, { root, marker });
+  }
+
+  // Detailed Multi-Part Enemies (Slimes with Inner Core, Rune Wisps with Rings, Jointed Crabs, Winged Horned Imps)
+  const enemyMeshes = new Map<string, { root: THREE.Group; body: THREE.Object3D }>();
+  for (const en of bp.enemies) {
+    const root = new THREE.Group();
+    root.position.set(en.x, groundHeightAt(bp.islandId, en.x, en.z), en.z);
+    const eMat = reg.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: en.color,
+        emissive: en.color,
+        emissiveIntensity: 0.25,
+        roughness: en.kind === "slime" ? 0.16 : 0.35,
+        metalness: en.kind === "crab" ? 0.2 : 0.1,
+        transparent: en.kind === "slime",
+        opacity: en.kind === "slime" ? 0.86 : 1,
+      }),
+    );
+
+    const body = new THREE.Group();
+    body.position.y = 0.65;
+
+    if (en.kind === "crab") {
+      const shell = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.62, 14, 10)), eMat);
+      shell.scale.set(1.22, 0.65, 0.96);
+      shell.castShadow = true;
+      body.add(shell);
+      for (const side of [-1, 1] as const) {
+        const claw = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.24, 10, 8)), eMat);
+        claw.position.set(side * 0.78, 0.08, 0.46);
+        claw.scale.set(0.85, 0.75, 1.35);
+        body.add(claw);
+        for (let l = 0; l < 3; l++) {
+          const leg = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.05, 0.04, 0.42, 6)), eMat);
+          leg.position.set(side * 0.68, -0.25, -0.25 + l * 0.25);
+          leg.rotation.z = side * 0.7;
+          body.add(leg);
+        }
+      }
+    } else if (en.kind === "wisp") {
+      const core = new THREE.Mesh(reg.trackGeo(new THREE.OctahedronGeometry(0.48, 0)), eMat);
+      core.castShadow = true;
+      const ring = new THREE.Mesh(
+        reg.trackGeo(new THREE.TorusGeometry(0.75, 0.06, 8, 22)),
+        reg.trackMat(new THREE.MeshStandardMaterial({ color: "#fef08a", emissive: en.color, emissiveIntensity: 0.85 })),
+      );
+      ring.rotation.x = Math.PI / 3;
+      body.add(core, ring);
+    } else if (en.kind === "imp") {
+      const torso = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.56, 14, 12)), eMat);
+      torso.scale.set(1, 1.12, 0.92);
+      torso.castShadow = true;
+      body.add(torso);
+      const hornMat = reg.trackMat(new THREE.MeshStandardMaterial({ color: "#fde047", roughness: 0.3 }));
+      for (const side of [-1, 1] as const) {
+        const horn = new THREE.Mesh(reg.trackGeo(new THREE.ConeGeometry(0.11, 0.44, 6)), hornMat);
+        horn.position.set(side * 0.28, 0.62, 0.12);
+        horn.rotation.z = -side * 0.34;
+        const wing = new THREE.Mesh(reg.trackGeo(new THREE.ConeGeometry(0.32, 0.65, 4)), eMat);
+        wing.position.set(side * 0.56, 0.22, -0.22);
+        wing.rotation.z = -side * 0.9;
+        wing.scale.z = 0.25;
+        body.add(horn, wing);
+      }
+    } else {
+      // Translucent Jelly Slime + Inner Glowing Core
+      const outer = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.66, 16, 12)), eMat);
+      outer.scale.set(1.08, 0.86, 1.08);
+      outer.castShadow = true;
+      const inner = new THREE.Mesh(
+        reg.trackGeo(new THREE.SphereGeometry(0.34, 10, 8)),
+        reg.trackMat(new THREE.MeshBasicMaterial({ color: "#fef08a" })),
+      );
+      body.add(outer, inner);
+    }
+
+    const eyeM = reg.trackMat(new THREE.MeshBasicMaterial({ color: "#fef08a" }));
+    for (const side of [-1, 1] as const) {
+      const e = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.1, 8, 8)), eyeM);
+      e.position.set(side * 0.21, 0.12, 0.52);
+      body.add(e);
+    }
+
+    root.add(body);
+    group.add(root);
+    enemyMeshes.set(en.id, { root, body });
+  }
+
+  // Spectacular Multi-Part 3D Boss Rigs (Crystal Golem, Ignis the Fire Dragon, Grand Star Guardian)
+  let bossRig: DynamicWorldRefs["bossRig"] = null;
+  if (bp.boss) {
+    const b = bp.boss;
+    const root = new THREE.Group();
+    root.position.set(b.x, groundHeightAt(bp.islandId, b.x, b.z), b.z);
+    const body = new THREE.Group();
+    root.add(body);
+
+    const mainMat = reg.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: b.color,
+        emissive: b.color,
+        emissiveIntensity: 0.35,
+        roughness: 0.32,
+        metalness: 0.45,
+        flatShading: true,
+      }),
+    );
+    const accMat = reg.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: b.accentColor,
+        emissive: b.accentColor,
+        emissiveIntensity: 0.78,
+        roughness: 0.18,
+      }),
+    );
+
+    let wings: [THREE.Mesh, THREE.Mesh] | undefined;
+    let rings: THREE.Mesh[] | undefined;
+    let breathCone: THREE.Mesh | undefined;
+
+    if (b.kind === "crystal_golem") {
+      const torso = new THREE.Mesh(reg.trackGeo(new THREE.DodecahedronGeometry(1.65, 1)), mainMat);
+      torso.position.y = 2.15;
+      torso.castShadow = true;
+      const core = new THREE.Mesh(reg.trackGeo(new THREE.OctahedronGeometry(0.7, 0)), accMat);
+      core.position.set(0, 2.2, 1.25);
+      const head = new THREE.Mesh(reg.trackGeo(new THREE.OctahedronGeometry(0.88, 0)), accMat);
+      head.position.y = 3.95;
+      for (const side of [-1, 1] as const) {
+        const pauldron = new THREE.Mesh(reg.trackGeo(new THREE.ConeGeometry(0.68, 1.6, 6)), accMat);
+        pauldron.position.set(side * 1.65, 3.25, 0);
+        pauldron.rotation.z = -side * 0.48;
+        const arm = new THREE.Mesh(createRoundedBoxGeo(reg, 0.85, 2.4, 0.85, 0.12), mainMat);
+        arm.position.set(side * 2.1, 2.0, 0.25);
+        arm.castShadow = true;
+        body.add(pauldron, arm);
+      }
+      body.add(torso, core, head);
+    } else if (b.kind === "fire_dragon") {
+      // Ignis the Fire Dragon — Articulated Upper/Lower Jaws, Ribbed Wing Spars, Segmented Tail & Flame Cone!
+      const torso = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(1.25, 2.2, 10, 14)), mainMat);
+      torso.rotation.x = Math.PI * 0.34;
+      torso.position.y = 2.25;
+      torso.castShadow = true;
+
+      const magmaChest = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.96, 12, 10)), accMat);
+      magmaChest.position.set(0, 2.2, 0.88);
+      magmaChest.scale.set(0.9, 1.15, 0.65);
+
+      const neck = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.55, 1.3, 8, 10)), mainMat);
+      neck.position.set(0, 3.3, 1.1);
+      neck.rotation.x = 0.45;
+
+      const upperJaw = new THREE.Mesh(createRoundedBoxGeo(reg, 1.1, 0.62, 1.65, 0.14), mainMat);
+      upperJaw.position.set(0, 4.0, 1.95);
+      const lowerJaw = new THREE.Mesh(createRoundedBoxGeo(reg, 0.88, 0.34, 1.42, 0.08), mainMat);
+      lowerJaw.position.set(0, 3.55, 1.88);
+      lowerJaw.rotation.x = 0.22;
+
+      const crest = new THREE.Mesh(reg.trackGeo(new THREE.OctahedronGeometry(0.48, 0)), accMat);
+      crest.position.set(0, 4.45, 1.45);
+
+      for (const side of [-1, 1] as const) {
+        const horn = new THREE.Mesh(reg.trackGeo(new THREE.ConeGeometry(0.19, 1.15, 7)), accMat);
+        horn.position.set(side * 0.45, 4.55, 1.2);
+        horn.rotation.set(-0.55, 0, -side * 0.35);
+        const eye = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.15, 8, 8)), accMat);
+        eye.position.set(side * 0.42, 4.05, 2.15);
+        const leg = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.36, 1.1, 6, 8)), mainMat);
+        leg.position.set(side * 1.1, 0.9, -0.35);
+        body.add(horn, eye, leg);
+      }
+
+      // Segmented curved dragon tail
+      for (let t = 0; t < 4; t++) {
+        const tSeg = new THREE.Mesh(
+          reg.trackGeo(new THREE.ConeGeometry(0.62 - t * 0.12, 1.1, 8)),
+          t === 3 ? accMat : mainMat,
+        );
+        tSeg.position.set(0, 1.3 - t * 0.22, -1.5 - t * 0.85);
+        tSeg.rotation.x = -Math.PI * 0.65;
+        body.add(tSeg);
+      }
+
+      const wingShape = new THREE.Shape();
+      wingShape.moveTo(0, 0);
+      wingShape.lineTo(4.1, 1.8);
+      wingShape.lineTo(3.4, -0.45);
+      wingShape.lineTo(1.9, -0.95);
+      wingShape.lineTo(0, -0.32);
+      wingShape.closePath();
+      const wingGeo = reg.trackGeo(new THREE.ShapeGeometry(wingShape));
+      const wingMat = reg.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: "#b91c1c",
+          emissive: "#f97316",
+          emissiveIntensity: 0.45,
+          roughness: 0.42,
+          side: THREE.DoubleSide,
+        }),
+      );
+      const wingL = new THREE.Mesh(wingGeo, wingMat);
+      wingL.position.set(-0.6, 2.95, -0.2);
+      wingL.scale.x = -1;
+      const wingR = new THREE.Mesh(wingGeo, wingMat);
+      wingR.position.set(0.6, 2.95, -0.2);
+      wings = [wingL, wingR];
+
+      breathCone = new THREE.Mesh(
+        reg.trackGeo(new THREE.ConeGeometry(1.18, 4.4, 14, 1, true)),
+        reg.trackMat(
+          new THREE.MeshBasicMaterial({
+            color: "#fb923c",
+            transparent: true,
+            opacity: 0,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          }),
+        ),
+      );
+      breathCone.rotation.x = -Math.PI * 0.55;
+      breathCone.position.set(0, 2.6, 3.9);
+
+      body.add(torso, magmaChest, neck, upperJaw, lowerJaw, crest, wingL, wingR, breathCone);
+    } else {
+      const core = new THREE.Mesh(reg.trackGeo(new THREE.OctahedronGeometry(1.6, 1)), mainMat);
+      core.position.y = 2.75;
+      core.castShadow = true;
+      const ringA = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(2.4, 0.17, 12, 36)), accMat);
+      ringA.position.y = 2.75;
+      const ringB = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(2.95, 0.15, 12, 36)), mainMat);
+      ringB.position.y = 2.75;
+      ringB.rotation.x = Math.PI / 3;
+      rings = [ringA, ringB];
+      body.add(core, ringA, ringB);
+    }
+
+    const telegraphRing = new THREE.Mesh(
+      reg.trackGeo(new THREE.RingGeometry(2.65, 3.55, 36)),
+      reg.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: "#ef4444",
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0,
+        }),
+      ),
+    );
+    telegraphRing.rotation.x = -Math.PI / 2;
+    telegraphRing.position.y = 0.08;
+    root.add(telegraphRing);
+
+    group.add(root);
+    bossRig = {
+      root,
+      body,
+      telegraphRing,
+      ...(wings ? { wings } : {}),
+      ...(rings ? { rings } : {}),
+      ...(breathCone ? { breathCone } : {}),
+    };
+  }
+
+  // Monumental Glowing Sky Portal Archway
+  const portalMesh = new THREE.Group();
+  const py = groundHeightAt(bp.islandId, bp.portal.x, bp.portal.z);
+  portalMesh.position.set(bp.portal.x, py, bp.portal.z);
+  const pStoneMat = reg.trackMat(new THREE.MeshStandardMaterial({ map: cobble.map, bumpMap: cobble.bumpMap, bumpScale: 0.1, roughness: 0.7 }));
+  const pGoldMat = reg.trackMat(
+    new THREE.MeshStandardMaterial({ color: "#fbbf24", emissive: "#b45309", emissiveIntensity: 0.3, metalness: 0.85, roughness: 0.2 }),
+  );
+  const portalStep = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(3.2, 3.6, 0.38, 16)), pStoneMat);
+  portalStep.position.y = 0.18;
+  portalStep.receiveShadow = true;
+  portalMesh.add(portalStep);
+
+  for (const side of [-1, 1] as const) {
+    const pCol = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.44, 0.56, 4.5, 12)), pStoneMat);
+    pCol.position.set(side * 2.35, 2.25, 0);
+    pCol.castShadow = true;
+    const pFinial = new THREE.Mesh(reg.trackGeo(new THREE.OctahedronGeometry(0.42, 0)), pGoldMat);
+    pFinial.position.set(side * 2.35, 4.82, 0);
+    portalMesh.add(pCol, pFinial);
+  }
+  const pFrame = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(2.28, 0.26, 12, 34)), pGoldMat);
+  pFrame.position.y = 2.45;
+  const portalTex = makePortalVortexTexture(reg);
+  const pVortex = new THREE.Mesh(
+    reg.trackGeo(new THREE.CircleGeometry(2.04, 30)),
+    reg.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: portalTex,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+      }),
+    ),
+  );
+  pVortex.position.y = 2.45;
+  portalMesh.add(pFrame, pVortex);
+  group.add(portalMesh);
+
+  // Ambient Drifting World Motes (Fireflies, Snowflakes, Lava Embers, Stardust)
+  const ambCount = quality.ambientParticleCount;
+  const ambPos = new Float32Array(ambCount * 3);
+  const ambBaseY = new Float32Array(ambCount);
+  for (let i = 0; i < ambCount; i++) {
+    const a = (i * 2.3999) % (Math.PI * 2);
+    const rad = 3 + ((i * 5.7) % (bp.radius - 3));
+    ambPos[i * 3] = Math.cos(a) * rad;
+    const baseY = 1.4 + ((i * 1.9) % 8.5);
+    ambPos[i * 3 + 1] = baseY;
+    ambBaseY[i] = baseY;
+    ambPos[i * 3 + 2] = Math.sin(a) * rad;
+  }
+  const ambGeo = reg.trackGeo(new THREE.BufferGeometry());
+  ambGeo.setAttribute("position", new THREE.BufferAttribute(ambPos, 3));
+  const ambColor =
+    bp.islandId === "dragons_challenge"
+      ? "#fb923c"
+      : bp.islandId === "crystal_mountain"
+        ? "#e0f2fe"
+        : bp.islandId === "forest_of_words"
+          ? "#bef264"
+          : bp.islandId === "legendary_island"
+            ? "#fde047"
+            : "#bae6fd";
+  const ambPoints = new THREE.Points(
+    ambGeo,
+    reg.trackMat(
+      new THREE.PointsMaterial({
+        color: ambColor,
+        size: bp.islandId === "crystal_mountain" ? 0.24 : 0.28,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    ),
+  );
+  ambPoints.frustumCulled = false;
+  group.add(ambPoints);
+
+  // Burst Particle System Pool
+  const MAX_PARTICLES = quality.burstPoolSize;
+  const pPositions = new Float32Array(MAX_PARTICLES * 3);
+  const pVelocities = new Float32Array(MAX_PARTICLES * 3);
+  const pAges = new Float32Array(MAX_PARTICLES);
+  pAges.fill(99);
+  const pGeo = reg.trackGeo(new THREE.BufferGeometry());
+  pGeo.setAttribute("position", new THREE.BufferAttribute(pPositions, 3));
+  const pMat = reg.trackMat(
+    new THREE.PointsMaterial({
+      color: "#fde047",
+      size: 0.38,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const points = new THREE.Points(pGeo, pMat);
+  points.frustumCulled = false;
+  group.add(points);
+
+  let cursor = 0;
+  const spawnBurst = (x: number, y: number, z: number, count = 16) => {
+    for (let i = 0; i < count; i++) {
+      const idx = cursor % MAX_PARTICLES;
+      cursor++;
+      pPositions[idx * 3] = x;
+      pPositions[idx * 3 + 1] = y;
+      pPositions[idx * 3 + 2] = z;
+      const a = Math.random() * Math.PI * 2;
+      const spd = 1.6 + Math.random() * 3.8;
+      pVelocities[idx * 3] = Math.cos(a) * spd;
+      pVelocities[idx * 3 + 1] = 2.6 + Math.random() * 4.6;
+      pVelocities[idx * 3 + 2] = Math.sin(a) * spd;
+      pAges[idx] = 0;
+    }
+    pGeo.attributes["position"]!.needsUpdate = true;
+  };
+
+  const updateParticles = (dt: number) => {
+    let anyActive = false;
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      if (pAges[i]! > 0.78) {
+        pPositions[i * 3 + 1] = -999;
+        continue;
+      }
+      anyActive = true;
+      pAges[i]! += dt;
+      pVelocities[i * 3 + 1]! -= 12 * dt;
+      pPositions[i * 3]! += pVelocities[i * 3]! * dt;
+      pPositions[i * 3 + 1]! += pVelocities[i * 3 + 1]! * dt;
+      pPositions[i * 3 + 2]! += pVelocities[i * 3 + 2]! * dt;
+    }
+    if (anyActive) {
+      pGeo.attributes["position"]!.needsUpdate = true;
+    }
+  };
+
+  return {
+    group,
+    clouds,
+    waterfallTextures,
+    waterTextures,
+    waterWaveMaterials,
+    flickerFlames,
+    sailboat,
+    portalVortex: pVortex,
+    astrolabeRings,
+    windFoliage,
+    ambientPoints: ambPoints,
+    ambientBaseY: ambBaseY,
+    collectibleMeshes,
+    chestMeshes,
+    gateMeshes,
+    bridgeMeshes,
+    npcMeshes,
+    enemyMeshes,
+    bossRig,
+    portalMesh,
+    particles: {
+      points,
+      positions: pPositions,
+      velocities: pVelocities,
+      ages: pAges,
+      spawnBurst,
+      update: updateParticles,
+    },
+  };
+}
