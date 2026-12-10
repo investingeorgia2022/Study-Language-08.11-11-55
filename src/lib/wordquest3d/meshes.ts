@@ -710,23 +710,31 @@ export function createLexiFox3D(
   const earL = makeEar(-1);
   const earR = makeEar(1);
 
-  // Articulated Explorer Arms + Tunic Sleeves + Leather Bracers + Paw Gloves
+  // Articulated explorer arms: continuous tapered fur forms under tailored sleeves.
   const makeArm = (side: -1 | 1) => {
     const arm = new THREE.Group();
     arm.position.set(side * 0.29, 0.45, 0.02);
-    const sleeve = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.098, 12, 10)), tunicMat);
-    sleeve.scale.set(1, 1.15, 1);
+    const sleeve = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.098, 24, 18)), tunicMat);
+    sleeve.scale.set(1.02, 1.12, 1.02);
     sleeve.castShadow = true;
-    const fore = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.056, 0.15, 8, 10)), furMat);
-    fore.position.y = -0.14;
+    const fore = new THREE.Mesh(createTaperedOrganicTube(reg, [
+      new THREE.Vector3(0, -0.055, 0),
+      new THREE.Vector3(side * 0.012, -0.13, 0.006),
+      new THREE.Vector3(side * 0.018, -0.22, 0.018),
+      new THREE.Vector3(side * 0.012, -0.29, 0.025),
+    ], [0.067, 0.061, 0.052, 0.045], 16, 24), furMat);
     fore.castShadow = true;
-    const glove = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.072, 0.062, 0.13, 10)), leatherMat);
-    glove.position.y = -0.27;
-    const cuffRim = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.07, 0.015, 6, 12)), goldMat);
+    const glove = new THREE.Mesh(createTaperedOrganicTube(reg, [
+      new THREE.Vector3(0, -0.255, 0.025),
+      new THREE.Vector3(0, -0.30, 0.035),
+      new THREE.Vector3(0, -0.355, 0.05),
+    ], [0.065, 0.069, 0.052], 16, 18), leatherMat);
+    const cuffRim = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.067, 0.012, 10, 20)), goldMat);
     cuffRim.rotation.x = Math.PI / 2;
-    cuffRim.position.y = -0.21;
-    const hand = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.072, 10, 10)), darkFurMat);
-    hand.position.y = -0.35;
+    cuffRim.position.set(0, -0.245, 0.025);
+    const hand = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.069, 20, 16)), darkFurMat);
+    hand.position.set(0, -0.37, 0.055);
+    hand.scale.set(0.92, 0.82, 1.05);
     arm.add(sleeve, fore, glove, cuffRim, hand);
     bodyPivot.add(arm);
     return arm;
@@ -734,82 +742,58 @@ export function createLexiFox3D(
   const armL = makeArm(-1);
   const armR = makeArm(1);
 
-  // Articulated Hind Legs + Trousers + Cuffed Leather Adventurer Boots
+  // Rounded tapered legs and sculpted boots retain the existing animation pivots.
   const makeLeg = (side: -1 | 1) => {
     const leg = new THREE.Group();
     leg.position.set(side * 0.14, 0, 0);
-    const thigh = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.082, 0.14, 8, 10)), trousersMat);
-    thigh.position.y = -0.13;
+    const thigh = new THREE.Mesh(createTaperedOrganicTube(reg, [
+      new THREE.Vector3(0, -0.045, 0),
+      new THREE.Vector3(0, -0.12, 0.008),
+      new THREE.Vector3(0, -0.205, 0.018),
+    ], [0.085, 0.082, 0.072], 18, 22), trousersMat);
     thigh.castShadow = true;
-    const bootCuff = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.105, 0.09, 0.08, 12)), leatherMat);
-    bootCuff.position.y = -0.26;
-    const bootShaft = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.086, 0.084, 0.21, 12)), leatherMat);
-    bootShaft.position.y = -0.38;
+    const bootShaft = new THREE.Mesh(createTaperedOrganicTube(reg, [
+      new THREE.Vector3(0, -0.22, 0.015),
+      new THREE.Vector3(0, -0.31, 0.025),
+      new THREE.Vector3(0, -0.405, 0.035),
+      new THREE.Vector3(0, -0.455, 0.05),
+    ], [0.085, 0.09, 0.083, 0.09], 18, 24), leatherMat);
     bootShaft.castShadow = true;
-    const bootSole = new THREE.Mesh(createRoundedBoxGeo(reg, 0.16, 0.055, 0.26, 0.02), darkFurMat);
-    bootSole.position.set(0, -0.51, 0.045);
-    const bootToe = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.09, 10, 8)), darkFurMat);
-    bootToe.position.set(0, -0.47, 0.055);
-    bootToe.scale.set(0.95, 0.65, 1.3);
-    leg.add(thigh, bootCuff, bootShaft, bootSole, bootToe);
+    const bootCuff = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.087, 0.018, 10, 22)), leatherMat);
+    bootCuff.position.set(0, -0.255, 0.02);
+    bootCuff.rotation.x = Math.PI / 2;
+    const bootSole = new THREE.Mesh(createRoundedBoxGeo(reg, 0.17, 0.052, 0.27, 0.025), darkFurMat);
+    bootSole.position.set(0, -0.49, 0.07);
+    const bootToe = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.09, 20, 16)), darkFurMat);
+    bootToe.position.set(0, -0.46, 0.105);
+    bootToe.scale.set(0.98, 0.68, 1.34);
+    leg.add(thigh, bootShaft, bootCuff, bootSole, bootToe);
     bodyPivot.add(leg);
     return leg;
   };
   const legL = makeLeg(-1);
   const legR = makeLeg(1);
 
-  // Plush S-Curved Articulated Fluffy Fox Tail (LatheGeometry + Cream Plume Tip)
+  // One continuous plush S-curve tail with a softly tapered cream terminal plume.
   const tailPivot = new THREE.Group();
   tailPivot.position.set(0, 0.09, -0.2);
   bodyPivot.add(tailPivot);
-
-  const tailOrangeProfile = [
-    new THREE.Vector2(0.07, 0),
-    new THREE.Vector2(0.16, 0.14),
-    new THREE.Vector2(0.24, 0.34),
-    new THREE.Vector2(0.22, 0.52),
-    new THREE.Vector2(0.14, 0.62),
-  ];
-  const tailBody = new THREE.Mesh(reg.trackGeo(new THREE.LatheGeometry(tailOrangeProfile, 14)), furMat);
-  tailBody.rotation.x = -Math.PI * 0.58;
+  const tailBody = new THREE.Mesh(createTaperedOrganicTube(reg, [
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 0.09, -0.13),
+    new THREE.Vector3(0.015, 0.20, -0.31),
+    new THREE.Vector3(0.035, 0.30, -0.49),
+    new THREE.Vector3(0.045, 0.35, -0.62),
+  ], [0.09, 0.18, 0.245, 0.22, 0.15], 24, 48), furMat);
   tailBody.castShadow = true;
-
-  const tailTipProfile = [
-    new THREE.Vector2(0.15, 0),
-    new THREE.Vector2(0.23, 0.1),
-    new THREE.Vector2(0.19, 0.22),
-    new THREE.Vector2(0.09, 0.32),
-    new THREE.Vector2(0.01, 0.38),
-  ];
-  const tailTip = new THREE.Mesh(reg.trackGeo(new THREE.LatheGeometry(tailTipProfile, 14)), creamMat);
-  tailTip.rotation.x = -Math.PI * 0.45;
-  tailTip.position.set(0, 0.22, -0.52);
+  const tailTip = new THREE.Mesh(createTaperedOrganicTube(reg, [
+    new THREE.Vector3(0.045, 0.35, -0.56),
+    new THREE.Vector3(0.04, 0.39, -0.68),
+    new THREE.Vector3(0.025, 0.43, -0.81),
+    new THREE.Vector3(0.01, 0.45, -0.94),
+  ], [0.16, 0.14, 0.085, 0.008], 20, 30), creamMat);
   tailTip.castShadow = true;
   tailPivot.add(tailBody, tailTip);
-
-  // Silky layered plume: individually tapered cream locks soften the tail tip
-  // silhouette and catch the island key light without expensive fur simulation.
-  const plumeLockGeo = reg.trackGeo(new THREE.ConeGeometry(0.075, 0.24, 7, 1));
-  const plumeLocks = new THREE.InstancedMesh(plumeLockGeo, creamMat, 18);
-  plumeLocks.name = "LexiTailCreamPlume";
-  plumeLocks.castShadow = true;
-  const plumeDummy = new THREE.Object3D();
-  for (let i = 0; i < 18; i++) {
-    const angle = (i / 18) * Math.PI * 2;
-    const along = 0.12 + (i % 3) * 0.055;
-    plumeDummy.position.set(
-      Math.cos(angle) * (0.105 + (i % 2) * 0.035),
-      0.22 + along * 0.45,
-      -0.51 - Math.sin(angle) * 0.09,
-    );
-    plumeDummy.rotation.set(-0.48 + Math.sin(angle) * 0.22, 0, Math.cos(angle) * 0.38);
-    const lockScale = 0.78 + (i % 4) * 0.09;
-    plumeDummy.scale.set(0.82, lockScale, 0.82);
-    plumeDummy.updateMatrix();
-    plumeLocks.setMatrixAt(i, plumeDummy.matrix);
-  }
-  plumeLocks.instanceMatrix.needsUpdate = true;
-  tailPivot.add(plumeLocks);
 
   // Fine tactile whiskers and a small curved smile make the face read clearly
   // at close camera distance, rather than as a smooth toy-like sphere.
