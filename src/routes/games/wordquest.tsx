@@ -25,12 +25,15 @@ import {
   Trophy,
   User,
   Users,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { z } from "zod";
 import { Dropdown } from "@/components/lv/Dropdown";
 import { LexiFox } from "@/components/lv/wordquest/LexiFox";
 import { MultiplayerArena } from "@/components/lv/wordquest/MultiplayerArena";
 import { SinglePlayerMission } from "@/components/lv/wordquest/SinglePlayerMission";
+import { WordQuest3DAdventure } from "@/components/lv/wordquest/WordQuest3DAdventure";
 import { WorldMap } from "@/components/lv/wordquest/WorldMap";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -73,6 +76,7 @@ import {
 
 export type WordQuestScreen =
   | "home"
+  | "explore"
   | "map"
   | "island"
   | "mission_select"
@@ -85,6 +89,7 @@ export type WordQuestScreen =
 
 const VALID_SCREENS = new Set<WordQuestScreen>([
   "home",
+  "explore",
   "map",
   "island",
   "mission_select",
@@ -101,6 +106,7 @@ export const Route = createFileRoute("/games/wordquest")({
     z.object({
       screen: fallback(z.string(), "home").default("home"),
       matchId: z.string().optional(),
+      invite: z.string().optional(),
     }),
   ),
   head: ({ match }) =>
@@ -148,23 +154,31 @@ function modeIcon(mode: GameModeId) {
 }
 
 function WordQuestRoutePage() {
-  const { screen, matchId } = Route.useSearch();
+  const { screen, matchId, invite } = Route.useSearch();
   const initialScreen: WordQuestScreen = VALID_SCREENS.has(screen as WordQuestScreen)
     ? (screen as WordQuestScreen)
     : "home";
   return (
     <ClientOnly fallback={<div aria-busy="true" className="mx-auto my-8 h-96 max-w-5xl rounded-3xl luxury-card" />}>
-      <WordQuestWorkspace initialScreen={initialScreen} initialMatchId={matchId ?? null} />
+      <WordQuestWorkspace
+        initialScreen={initialScreen}
+        initialMatchId={matchId ?? null}
+        initialInviteCode={invite ?? null}
+      />
     </ClientOnly>
   );
 }
 
+const SOUND_STORAGE_KEY = "lv.wordquest.sound";
+
 export function WordQuestWorkspace({
   initialScreen = "home",
   initialMatchId = null,
+  initialInviteCode = null,
 }: {
   initialScreen?: WordQuestScreen;
   initialMatchId?: string | null;
+  initialInviteCode?: string | null;
 }) {
   const t = useT();
   const activeProfile = useActiveProfile();
@@ -187,10 +201,30 @@ export function WordQuestWorkspace({
     setExplanationLang(pair.explanation);
   }, [defaultLearningLang, defaultExplanationLang]);
 
-  const [screen, setScreen] = useState<WordQuestScreen>(initialMatchId ? "multiplayer" : initialScreen);
+  const [screen, setScreen] = useState<WordQuestScreen>(
+    initialMatchId || initialInviteCode ? "multiplayer" : initialScreen,
+  );
   const [selectedIslandId, setSelectedIslandId] = useState<IslandId>("welcome_island");
   const [selectedMissionId, setSelectedMissionId] = useState<string>("welcome_hunt");
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      return window.localStorage.getItem(SOUND_STORAGE_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const toggleSound = useCallback(() => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SOUND_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // Ignore storage errors in restricted contexts
+      }
+      return next;
+    });
+  }, []);
   const [dashboard, setDashboard] = useState<WordQuestDashboardData | null>(null);
   const [loadingDash, setLoadingDash] = useState(true);
   const [lastCompletion, setLastCompletion] = useState<MissionCompletionResponse | null>(null);
@@ -268,6 +302,34 @@ export function WordQuestWorkspace({
     setScreen("results");
     void loadDashboard();
   };
+
+  const handleComplete3DMission = useCallback(
+    async (payload: SubmitMissionClientPayload) => {
+      const res = await submitWordQuestMission(payload);
+      if (res.reward.totalXp > 0) {
+        earn(activeProfile.id, "wordquest", res.reward.totalXp);
+      }
+      setLastCompletion(res);
+      setDashboard((prev) =>
+        prev
+          ? {
+              ...prev,
+              profile: res.profile,
+              progress: res.progress,
+              achievements: res.achievements,
+              persistenceMode: res.persistenceMode,
+            }
+          : prev,
+      );
+      void loadDashboard();
+      return {
+        stars: res.reward.stars,
+        totalXp: res.reward.totalXp + res.reward.dailyBonusXp,
+        coinsEarned: res.reward.coinsEarned + res.reward.dailyBonusCoins,
+      };
+    },
+    [activeProfile.id, loadDashboard],
+  );
 
   const handleSaveProfile = async () => {
     if (savingProfile || editName.trim().length < 2) return;
@@ -347,6 +409,22 @@ export function WordQuestWorkspace({
           <span className="inline-flex items-center gap-1 rounded-xl border border-primary/35 bg-primary/15 px-2.5 py-1.5 text-primary">
             Lv.{level} · {player?.xp ?? 0} XP
           </span>
+          <button
+            type="button"
+            data-testid="wordquest-sound-toggle"
+            onClick={toggleSound}
+            aria-label={t("ხმოვანი ეფექტები")}
+            aria-pressed={soundEnabled}
+            title={soundEnabled ? t("ხმის გამორთვა") : t("ხმის ჩართვა")}
+            className={cn(
+              "press inline-flex min-h-9 min-w-9 items-center justify-center rounded-xl border px-2 py-1.5 transition-colors",
+              soundEnabled
+                ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                : "border-border bg-secondary/60 text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          </button>
         </div>
       </div>
 
@@ -356,6 +434,7 @@ export function WordQuestWorkspace({
           {(
             [
               { id: "home", label: "მთავარი", icon: Gamepad2 },
+              { id: "explore", label: "3D თავგადასავალი", icon: Compass },
               { id: "map", label: "სამყაროს რუკა", icon: MapIcon },
               { id: "multiplayer", label: "Multiplayer", icon: Users },
               { id: "profile", label: "პროფილი", icon: User },
@@ -447,8 +526,19 @@ export function WordQuestWorkspace({
                   <Button
                     type="button"
                     size="lg"
-                    onClick={() => setScreen("map")}
+                    onClick={() => setScreen("explore")}
                     className="min-h-12 gap-2 rounded-2xl bg-gold px-6 text-base font-bold text-primary-foreground shadow-glow"
+                  >
+                    <Compass className="h-5 w-5" />
+                    <span>{t("თამაშის დაწყება 3D-ში")}</span>
+                  </Button>
+
+                  <Button
+                    type="button"
+                    size="lg"
+                    variant="outline"
+                    onClick={() => setScreen("map")}
+                    className="min-h-12 gap-2 rounded-2xl border-amber-400/45 bg-slate-900/70 px-6 text-base font-bold text-amber-200 hover:bg-slate-800"
                   >
                     <MapIcon className="h-5 w-5" />
                     <span>{t("თავგადასავლის რუკა")}</span>
@@ -547,6 +637,28 @@ export function WordQuestWorkspace({
         </div>
       ) : null}
 
+      {/* SCREEN 1B: REAL-TIME 3D ADVENTURE WORLD */}
+      {screen === "explore" ? (
+        <WordQuest3DAdventure
+          islandId={selectedIslandId}
+          learningLang={courseLang}
+          explanationLang={explanationLang}
+          totalStars={totalStars}
+          playerLevel={level}
+          playerXp={player?.xp ?? 0}
+          soundEnabled={soundEnabled}
+          onToggleSound={toggleSound}
+          onSelectIslandId={(nextId) => {
+            setSelectedIslandId(nextId);
+            const isl = getIsland(nextId);
+            setSelectedMissionId(isl.missions[0]!.id);
+            void saveWordQuestProfile({ selectedIsland: nextId });
+          }}
+          onCompleteMission={handleComplete3DMission}
+          onOpenMissionHub={() => setScreen("island")}
+        />
+      ) : null}
+
       {/* SCREEN 2: WORLD MAP */}
       {screen === "map" ? (
         <WorldMap
@@ -560,11 +672,21 @@ export function WordQuestWorkspace({
       {/* SCREEN 3: ISLAND DETAILS */}
       {screen === "island" ? (
         <div data-testid="wordquest-screen-island" className="space-y-5">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <Button type="button" variant="ghost" onClick={() => setScreen("map")} className="min-h-11 gap-1.5 rounded-xl">
               <ArrowLeft className="h-4 w-4" />
               <span>{t("სამყაროს რუკაზე დაბრუნება")}</span>
             </Button>
+            {isIslandUnlocked(selectedIsland, totalStars) ? (
+              <Button
+                type="button"
+                onClick={() => setScreen("explore")}
+                className="min-h-11 gap-2 rounded-xl bg-gold px-4 text-primary-foreground shadow-glow"
+              >
+                <Compass className="h-4 w-4" />
+                <span>{t("კუნძულის 3D შესწავლა")}</span>
+              </Button>
+            ) : null}
           </div>
 
           <div
@@ -731,7 +853,7 @@ export function WordQuestWorkspace({
           learningLang={courseLang}
           explanationLang={explanationLang}
           soundEnabled={soundEnabled}
-          onToggleSound={() => setSoundEnabled((s) => !s)}
+          onToggleSound={toggleSound}
           onBack={() => setScreen("island")}
           onFinish={handleFinishMission}
         />
@@ -742,14 +864,20 @@ export function WordQuestWorkspace({
         <div data-testid="wordquest-screen-results" className="relative mx-auto max-w-2xl overflow-hidden rounded-3xl luxury-card p-6 text-center md:p-8">
           {/* Confetti overlay for 2+ stars */}
           {lastCompletion.reward.stars >= 2 ? (
-            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-40 overflow-hidden">
-              {Array.from({ length: 14 }).map((_, i) => (
-                <span
-                  key={i}
-                  style={{ left: `${(i * 7 + 4) % 95}%`, animationDelay: `${(i % 5) * 0.14}s` }}
-                  className="animate-confetti absolute top-0 h-2.5 w-2.5 rounded-sm bg-amber-400"
-                />
-              ))}
+            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-44 overflow-hidden">
+              {Array.from({ length: 18 }).map((_, i) => {
+                const colors = ["bg-amber-400", "bg-sky-400", "bg-emerald-400", "bg-rose-400"];
+                return (
+                  <span
+                    key={i}
+                    style={{ left: `${(i * 6 + 3) % 96}%`, animationDelay: `${(i % 6) * 0.12}s` }}
+                    className={cn(
+                      "animate-confetti absolute top-0 h-2.5 w-2.5 rounded-xs",
+                      colors[i % colors.length],
+                    )}
+                  />
+                );
+              })}
             </div>
           ) : null}
 
@@ -784,10 +912,50 @@ export function WordQuestWorkspace({
             {lastCompletion.reward.accuracyPct}% {t("სიზუსტე")}
           </h2>
 
-          {/* Animated Treasure Chest Reward Summary */}
-          <div className="mt-5 rounded-2xl border border-amber-400/35 bg-amber-500/10 p-4">
-            <div className="mb-2 flex items-center justify-center gap-2 text-base font-bold text-amber-300">
-              <span className="text-2xl" aria-hidden="true">🧰</span>
+          {/* Animated 3D Fantasy Treasure Chest Reward Summary */}
+          <div className="mt-5 rounded-2xl border border-amber-400/35 bg-gradient-to-b from-amber-500/15 via-amber-500/10 to-slate-900/60 p-4 shadow-[0_14px_34px_-18px_rgba(245,158,11,0.5)]">
+            <div className="mb-3 flex flex-col items-center justify-center gap-2 text-base font-bold text-amber-300">
+              <div className="animate-pop relative flex items-center justify-center" aria-hidden="true">
+                <span className="absolute h-16 w-24 rounded-full bg-amber-400/25 blur-xl" />
+                <svg viewBox="0 0 120 96" className="relative h-20 w-24 drop-shadow-[0_8px_16px_rgba(245,158,11,0.45)]">
+                  <defs>
+                    <linearGradient id="wqChestWood" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stopColor="#991b1b" />
+                      <stop offset="100%" stopColor="#450a0a" />
+                    </linearGradient>
+                    <linearGradient id="wqChestGold" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#fde68a" />
+                      <stop offset="55%" stopColor="#f59e0b" />
+                      <stop offset="100%" stopColor="#b45309" />
+                    </linearGradient>
+                    <linearGradient id="wqChestLid" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stopColor="#1e3a8a" />
+                      <stop offset="100%" stopColor="#0f172a" />
+                    </linearGradient>
+                  </defs>
+                  {/* Gold coins & glowing crystal gems */}
+                  <ellipse cx="60" cy="84" rx="44" ry="7" fill="rgba(15,23,42,0.55)" />
+                  <circle cx="24" cy="79" r="5" fill="#fbbf24" stroke="#92400e" strokeWidth="1.2" />
+                  <circle cx="96" cy="79" r="5" fill="#fbbf24" stroke="#92400e" strokeWidth="1.2" />
+                  <polygon points="15,78 20,70 25,78 20,83" fill="#38bdf8" />
+                  <polygon points="100,77 105,69 110,77 105,82" fill="#f43f5e" />
+                  {/* Open lid behind glow */}
+                  <path d="M24 38 C24 16, 96 16, 96 38 L92 46 L28 46 Z" fill="url(#wqChestLid)" stroke="url(#wqChestGold)" strokeWidth="3.5" />
+                  <circle cx="60" cy="28" r="6" fill="#38bdf8" stroke="url(#wqChestGold)" strokeWidth="2.5" />
+                  {/* Treasure glow spilling out */}
+                  <ellipse cx="60" cy="46" rx="30" ry="7" fill="#fde047" opacity="0.85" />
+                  <circle cx="46" cy="43" r="4.5" fill="#fbbf24" />
+                  <circle cx="56" cy="41" r="5" fill="#fde047" />
+                  <circle cx="66" cy="42" r="4.5" fill="#fbbf24" />
+                  <polygon points="72,44 76,36 81,44 76,48" fill="#34d399" />
+                  {/* Chest base */}
+                  <rect x="26" y="45" width="68" height="34" rx="6" fill="url(#wqChestWood)" stroke="url(#wqChestGold)" strokeWidth="3.5" />
+                  <rect x="26" y="54" width="68" height="4" fill="url(#wqChestGold)" opacity="0.7" />
+                  {/* Glowing star emblem lock */}
+                  <rect x="52" y="48" width="16" height="18" rx="4" fill="url(#wqChestGold)" />
+                  <polygon points="60,51 62,56 67,56 63,59 64,64 60,61 56,64 57,59 53,56 58,56" fill="#fef08a" />
+                </svg>
+              </div>
               <span>{t("საგანძურის სკივრი გაიხსნა!")}</span>
             </div>
 
@@ -1059,6 +1227,7 @@ export function WordQuestWorkspace({
           soundEnabled={soundEnabled}
           recentMatches={dashboard?.recentMatches ?? []}
           initialMatchId={initialMatchId}
+          initialInviteCode={initialInviteCode}
           onRefreshDashboard={loadDashboard}
           onBackHome={() => setScreen("home")}
         />

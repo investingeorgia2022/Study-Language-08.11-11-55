@@ -939,8 +939,13 @@ export async function runGemini(
   opts?: GenerationExecutionOpts,
 ): Promise<{ text: string; error: string | null }> {
   try {
-    const useInjectedGemini = Boolean(opts?.client || testClientOverride);
-    const runtime = useInjectedGemini ? null : await resolveRuntimeConfigOrThrow();
+    const runtime = opts?.client
+      ? null
+      : testClientOverride
+        ? await resolveRuntimeAiConfig()
+            .then((r) => (r.ok ? r : null))
+            .catch(() => null)
+        : await resolveRuntimeConfigOrThrow();
 
     if (runtime && runtime.activeProvider === "openai" && runtime.openai.apiKey) {
       const openAiRes = await runOpenAiChat(
@@ -1079,8 +1084,13 @@ export async function runText(
   opts?: GenerationExecutionOpts,
 ): Promise<{ text: string; error: AiErrorCode | null }> {
   try {
-    const useInjectedGemini = Boolean(opts?.client || testClientOverride);
-    const runtime = useInjectedGemini ? null : await resolveRuntimeConfigOrThrow();
+    const runtime = opts?.client
+      ? null
+      : testClientOverride
+        ? await resolveRuntimeAiConfig()
+            .then((r) => (r.ok ? r : null))
+            .catch(() => null)
+        : await resolveRuntimeConfigOrThrow();
 
     if (runtime && runtime.activeProvider === "openai" && runtime.openai.apiKey) {
       const openAiRes = await runOpenAiChat(
@@ -1160,8 +1170,13 @@ export async function runStructured<T>(
   opts?: GenerationExecutionOpts,
 ): Promise<{ data: T | null; error: AiErrorCode | null }> {
   try {
-    const useInjectedGemini = Boolean(opts?.client || testClientOverride);
-    const runtime = useInjectedGemini ? null : await resolveRuntimeConfigOrThrow();
+    const runtime = opts?.client
+      ? null
+      : testClientOverride
+        ? await resolveRuntimeAiConfig()
+            .then((r) => (r.ok ? r : null))
+            .catch(() => null)
+        : await resolveRuntimeConfigOrThrow();
 
     if (runtime && runtime.activeProvider === "openai" && runtime.openai.apiKey) {
       const openAiRes = await runOpenAiChat(
@@ -1240,8 +1255,13 @@ export async function* streamStructuredDeltas(
   input: string,
   opts?: GenerationExecutionOpts,
 ): AsyncGenerator<string, void, void> {
-  const useInjectedGemini = Boolean(opts?.client || testClientOverride);
-  const runtime = useInjectedGemini ? null : await resolveRuntimeConfigOrThrow();
+  const runtime = opts?.client
+    ? null
+    : testClientOverride
+      ? await resolveRuntimeAiConfig()
+          .then((r) => (r.ok ? r : null))
+          .catch(() => null)
+      : await resolveRuntimeConfigOrThrow();
 
   if (runtime && runtime.activeProvider === "openai" && runtime.openai.apiKey) {
     let yieldedOpenAiText = false;

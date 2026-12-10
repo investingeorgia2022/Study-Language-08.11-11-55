@@ -82,7 +82,7 @@ describe("My Language Intelligence UI", () => {
     ).toBeInTheDocument();
   });
 
-  it("allows dismissing and restoring adaptive recommendations and filtering timeline events", () => {
+  it("allows dismissing and restoring adaptive recommendations and filtering timeline events", async () => {
     recordLearningEvent({
       profileId: "parent",
       targetLang: "he",
@@ -111,7 +111,9 @@ describe("My Language Intelligence UI", () => {
     expect(screen.getByText("א")).toBeInTheDocument();
 
     const skillSelect = screen.getByLabelText("Skill filter");
-    fireEvent.change(skillSelect, { target: { value: "grammar" } });
+    fireEvent.click(skillSelect);
+    const grammarOption = await screen.findByRole("option", { name: "Grammar" });
+    fireEvent.click(grammarOption);
     expect(screen.getByText("cloze check")).toBeInTheDocument();
     expect(screen.queryByText("א")).not.toBeInTheDocument();
 

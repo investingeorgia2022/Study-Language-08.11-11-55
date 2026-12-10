@@ -42,6 +42,13 @@ const EXPECTED_TABLES = [
   "learning_courses",
   "user_vocabulary",
   "user_progress",
+  "game_profiles",
+  "game_progress",
+  "game_achievements",
+  "game_matches",
+  "game_match_keys",
+  "game_match_players",
+  "game_match_answers",
 ] as const;
 
 describe("Standalone Supabase Backend Package & Decoupling", () => {
@@ -52,7 +59,7 @@ describe("Standalone Supabase Backend Package & Decoupling", () => {
     vi.restoreAllMocks();
   });
 
-  it("includes an ordered 17-file PostgreSQL 17 migration package covering all 38 tables with RLS, revocations, buckets, and extensions", () => {
+  it("includes an ordered 18-file PostgreSQL 17 migration package covering all 45 tables with RLS, revocations, buckets, and extensions", () => {
     const migDir = resolve(process.cwd(), "supabase/migrations");
     expect(existsSync(migDir)).toBe(true);
 
@@ -75,6 +82,7 @@ describe("Standalone Supabase Backend Package & Decoupling", () => {
       "20260101001400_security_hardening.sql",
       "20260101001500_reading_circles_hardening.sql",
       "20260101001600_user_vocab_and_progress_sync.sql",
+      "20260101001700_wordquest_game.sql",
     ]);
 
     const combinedSql = files

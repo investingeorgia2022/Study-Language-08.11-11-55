@@ -1,7 +1,7 @@
 -- Read-only post-migration verification audit for the fresh LinguaVision Supabase project.
--- Performs zero mutations. Run after applying supabase/migrations/20260101000000..20260101001200.
+-- Performs zero mutations. Run after applying supabase/migrations/20260101000000..20260101001700.
 
--- 1. Confirm all 36 expected tables exist in public and have RLS enabled
+-- 1. Confirm all 45 expected tables exist in public and have RLS enabled
 SELECT expected.table_name,
        (c.oid IS NOT NULL) AS table_exists,
        COALESCE(c.relrowsecurity, false) AS rls_enabled
@@ -44,7 +44,14 @@ FROM (
     ('user_preferences'),
     ('learning_courses'),
     ('user_vocabulary'),
-    ('user_progress')
+    ('user_progress'),
+    ('game_profiles'),
+    ('game_progress'),
+    ('game_achievements'),
+    ('game_matches'),
+    ('game_match_keys'),
+    ('game_match_players'),
+    ('game_match_answers')
 ) AS expected(table_name)
 LEFT JOIN pg_namespace n ON n.nspname = 'public'
 LEFT JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = expected.table_name AND c.relkind = 'r'
@@ -96,7 +103,7 @@ FROM pg_policies
 WHERE schemaname = 'storage' AND tablename = 'objects'
 ORDER BY policyname;
 
--- 6. Confirm all 4 realtime tables are registered in supabase_realtime
+-- 6. Confirm all 6 realtime tables are registered in supabase_realtime
 SELECT schemaname, tablename
 FROM pg_publication_tables
 WHERE pubname = 'supabase_realtime'

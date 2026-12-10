@@ -1754,6 +1754,310 @@ export type Database = {
         }
         Relationships: []
       }
+      game_profiles: {
+        Row: {
+          owner_id: string
+          display_name: string
+          avatar_badge: string
+          xp: number
+          coins: number
+          level: number
+          stars: number
+          streak: number
+          last_played_date: string | null
+          daily_missions_completed: number
+          total_correct: number
+          total_answered: number
+          best_combo: number
+          bosses_defeated: number
+          selected_island: string
+          daily_state: Json
+          created_at: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          owner_id: string
+          display_name?: string
+          avatar_badge?: string
+          xp?: number
+          coins?: number
+          level?: number
+          stars?: number
+          streak?: number
+          last_played_date?: string | null
+          daily_missions_completed?: number
+          total_correct?: number
+          total_answered?: number
+          best_combo?: number
+          bosses_defeated?: number
+          selected_island?: string
+          daily_state?: Json
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          owner_id?: string
+          display_name?: string
+          avatar_badge?: string
+          xp?: number
+          coins?: number
+          level?: number
+          stars?: number
+          streak?: number
+          last_played_date?: string | null
+          daily_missions_completed?: number
+          total_correct?: number
+          total_answered?: number
+          best_combo?: number
+          bosses_defeated?: number
+          selected_island?: string
+          daily_state?: Json
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      game_progress: {
+        Row: {
+          id: string
+          owner_id: string
+          course_lang: string
+          island_id: string
+          mission_id: string
+          mode: string
+          stars: number
+          best_score: number
+          attempts: number
+          last_played_at: string
+          completed_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          owner_id: string
+          course_lang: string
+          island_id: string
+          mission_id: string
+          mode: string
+          stars?: number
+          best_score?: number
+          attempts?: number
+          last_played_at?: string
+          completed_at?: string | null
+        }
+        Update: {
+          id?: string
+          owner_id?: string
+          course_lang?: string
+          island_id?: string
+          mission_id?: string
+          mode?: string
+          stars?: number
+          best_score?: number
+          attempts?: number
+          last_played_at?: string
+          completed_at?: string | null
+        }
+        Relationships: []
+      }
+      game_achievements: {
+        Row: {
+          id: string
+          owner_id: string
+          achievement_id: string
+          reward_coins: number
+          unlocked_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          owner_id: string
+          achievement_id: string
+          reward_coins?: number
+          unlocked_at?: string
+        }
+        Update: {
+          id?: string
+          owner_id?: string
+          achievement_id?: string
+          reward_coins?: number
+          unlocked_at?: string
+        }
+        Relationships: []
+      }
+      game_matches: {
+        Row: {
+          id: string
+          invite_code: string
+          host_id: string
+          learning_lang: string
+          explanation_lang: string
+          island_id: string
+          status: string
+          question_prompts: Json
+          question_count: number
+          max_players: number
+          countdown_started_at: string | null
+          started_at: string | null
+          finished_at: string | null
+          winner_user_id: string | null
+          rematch_from_id: string | null
+          next_match_id: string | null
+          created_at: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          invite_code: string
+          host_id: string
+          learning_lang: string
+          explanation_lang: string
+          island_id?: string
+          status?: string
+          question_prompts?: Json
+          question_count?: number
+          max_players?: number
+          countdown_started_at?: string | null
+          started_at?: string | null
+          finished_at?: string | null
+          winner_user_id?: string | null
+          rematch_from_id?: string | null
+          next_match_id?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          invite_code?: string
+          host_id?: string
+          learning_lang?: string
+          explanation_lang?: string
+          island_id?: string
+          status?: string
+          question_prompts?: Json
+          question_count?: number
+          max_players?: number
+          countdown_started_at?: string | null
+          started_at?: string | null
+          finished_at?: string | null
+          winner_user_id?: string | null
+          rematch_from_id?: string | null
+          next_match_id?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      game_match_keys: {
+        Row: {
+          match_id: string
+          answers: Json
+          created_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          match_id: string
+          answers?: Json
+          created_at?: string
+        }
+        Update: {
+          match_id?: string
+          answers?: Json
+          created_at?: string
+        }
+        Relationships: []
+      }
+      game_match_players: {
+        Row: {
+          id: string
+          match_id: string
+          user_id: string
+          display_name: string
+          avatar_badge: string
+          is_ready: boolean
+          score: number
+          correct_count: number
+          streak: number
+          best_streak: number
+          answered_count: number
+          finished_at: string | null
+          reward_claimed: boolean
+          joined_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          match_id: string
+          user_id: string
+          display_name: string
+          avatar_badge?: string
+          is_ready?: boolean
+          score?: number
+          correct_count?: number
+          streak?: number
+          best_streak?: number
+          answered_count?: number
+          finished_at?: string | null
+          reward_claimed?: boolean
+          joined_at?: string
+        }
+        Update: {
+          id?: string
+          match_id?: string
+          user_id?: string
+          display_name?: string
+          avatar_badge?: string
+          is_ready?: boolean
+          score?: number
+          correct_count?: number
+          streak?: number
+          best_streak?: number
+          answered_count?: number
+          finished_at?: string | null
+          reward_claimed?: boolean
+          joined_at?: string
+        }
+        Relationships: []
+      }
+      game_match_answers: {
+        Row: {
+          id: string
+          match_id: string
+          user_id: string
+          question_index: number
+          selected_choice: string
+          is_correct: boolean
+          response_ms: number
+          points_awarded: number
+          answered_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          match_id: string
+          user_id: string
+          question_index: number
+          selected_choice: string
+          is_correct: boolean
+          response_ms: number
+          points_awarded?: number
+          answered_at?: string
+        }
+        Update: {
+          id?: string
+          match_id?: string
+          user_id?: string
+          question_index?: number
+          selected_choice?: string
+          is_correct?: boolean
+          response_ms?: number
+          points_awarded?: number
+          answered_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -1831,6 +2135,10 @@ export type Database = {
           invite_expires_at: string | null
           invite_revoked_at: string | null
         }[]
+      }
+      is_game_match_participant: {
+        Args: { p_match_id: string }
+        Returns: boolean
       }
       is_reading_circle_owner: {
         Args: { _circle: string; _uid: string }

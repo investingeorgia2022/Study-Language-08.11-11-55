@@ -6,6 +6,7 @@
 // - Sanitized leaderboard projection (never exposes email or private fields)
 import { randomBytes, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/integrations/supabase/types";
 import {
   authenticateBearerRequest,
   type VerifiedAuthUser,
@@ -346,12 +347,10 @@ export function createInMemoryWordQuestStore(): WordQuestStoreAdapter {
 
 // ---- Supabase Admin Store Adapter ----
 
-// Narrow dynamic query helper so generated database types file doesn't need manual edits
-type RawSupabaseClient = SupabaseClient<Record<string, never>>;
-
-async function getRawAdminClient(): Promise<RawSupabaseClient> {
+// Typed Supabase Admin client using Database schema from @/integrations/supabase/types
+async function getRawAdminClient(): Promise<SupabaseClient<Database>> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  return supabaseAdmin as unknown as RawSupabaseClient;
+  return supabaseAdmin;
 }
 
 function mapProfileRow(row: Record<string, unknown>): PlayerGameProfile {
@@ -637,13 +636,15 @@ export function createSupabaseWordQuestStore(): WordQuestStoreAdapter {
     },
     async updateMatch(matchId, patch) {
       const db = await getRawAdminClient();
-      const dbPatch: Record<string, unknown> = { updated_at: new Date().toISOString() };
-      if (patch.status !== undefined) dbPatch["status"] = patch.status;
-      if (patch.countdownStartedAt !== undefined) dbPatch["countdown_started_at"] = patch.countdownStartedAt;
-      if (patch.startedAt !== undefined) dbPatch["started_at"] = patch.startedAt;
-      if (patch.finishedAt !== undefined) dbPatch["finished_at"] = patch.finishedAt;
-      if (patch.winnerUserId !== undefined) dbPatch["winner_user_id"] = patch.winnerUserId;
-      if (patch.nextMatchId !== undefined) dbPatch["next_match_id"] = patch.nextMatchId;
+      const dbPatch: Database["public"]["Tables"]["game_matches"]["Update"] = {
+        updated_at: new Date().toISOString(),
+      };
+      if (patch.status !== undefined) dbPatch.status = patch.status;
+      if (patch.countdownStartedAt !== undefined) dbPatch.countdown_started_at = patch.countdownStartedAt;
+      if (patch.startedAt !== undefined) dbPatch.started_at = patch.startedAt;
+      if (patch.finishedAt !== undefined) dbPatch.finished_at = patch.finishedAt;
+      if (patch.winnerUserId !== undefined) dbPatch.winner_user_id = patch.winnerUserId;
+      if (patch.nextMatchId !== undefined) dbPatch.next_match_id = patch.nextMatchId;
       const { data, error } = await db
         .from("game_matches")
         .update(dbPatch)
@@ -1082,9 +1083,9 @@ export type MissionSubmitPayload = {
   courseLang: Lang;
   explanationLang: Lang;
   seed: string;
-  answers?: Array<{ index: number; choice: string; responseMs: number }>;
-  memoryResult?: { pairsMatched: number; moves: number; elapsedMs: number };
-  speakingResult?: { verifiedCount: number; totalCount: number };
+  answers?: Array<{ index: number; choice: string; responseMs: number }> | undefined;
+  memoryResult?: { pairsMatched: number; moves: number; elapsedMs: number } | undefined;
+  speakingResult?: { verifiedCount: number; totalCount: number } | undefined;
 };
 
 export async function gradeAndCompleteMission(

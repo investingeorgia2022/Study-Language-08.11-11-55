@@ -124,7 +124,12 @@ export function createMockSupabaseClient(): ReturnType<typeof createClient<Datab
       getUser: async () => ({ data: { user: null }, error: null }),
       getSession: async () => ({ data: { session: null }, error: null }),
       getClaims: async () => ({ data: null, error: unconfiguredError }),
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+      onAuthStateChange: (callback?: (event: string, session: null) => void) => {
+        if (typeof callback === 'function') {
+          queueMicrotask(() => callback('INITIAL_SESSION', null));
+        }
+        return { data: { subscription: { unsubscribe: () => {} } } };
+      },
       signInWithOAuth: async (credentials?: { provider?: string }) => ({
         data: { provider: credentials?.provider ?? 'google', url: null },
         error: unconfiguredError,
@@ -185,21 +190,36 @@ export function validateSupabaseClientConfig(params: {
   return 'configured';
 }
 
-function createSupabaseClient() {
-  // Use import.meta.env for client-side (Vite build-time replacement)
-  // Fall back to process.env for SSR (server-side rendering)
+function getConfiguredSupabaseEnv() {
   const SUPABASE_URL =
     normalizeSupabaseUrl(import.meta.env['VITE_SUPABASE_URL']) ||
     (typeof process !== 'undefined' ? normalizeSupabaseUrl(process.env['SUPABASE_URL']) : undefined);
   const SUPABASE_PUBLISHABLE_KEY =
     import.meta.env['VITE_SUPABASE_PUBLISHABLE_KEY']?.trim() ||
     (typeof process !== 'undefined' ? process.env['SUPABASE_PUBLISHABLE_KEY']?.trim() : undefined);
+  return { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY };
+}
+
+export function isSupabaseConfigured(): boolean {
+  const { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } = getConfiguredSupabaseEnv();
+  return Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
+}
+
+function createSupabaseClient() {
+  // Use import.meta.env for client-side (Vite build-time replacement)
+  // Fall back to process.env for SSR (server-side rendering)
+  const { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } = getConfiguredSupabaseEnv();
 
   const isVitest =
     Boolean(import.meta.env['VITEST']) ||
     (typeof process !== 'undefined' && Boolean(process.env['VITEST']));
   const isProduction = Boolean(import.meta.env.PROD) && !isVitest;
   const isBrowser = typeof window !== 'undefined';
+
+  if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
+    console.warn('[AI Studio] Supabase env vars not configured — using offline mock client.');
+    return createMockSupabaseClient();
+  }
 
   const mode = validateSupabaseClientConfig({
     supabaseUrl: SUPABASE_URL,

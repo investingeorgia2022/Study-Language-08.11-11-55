@@ -11,6 +11,7 @@ import {
   LogIn,
   Play,
   RefreshCw,
+  Share2,
   ShieldCheck,
   Sparkles,
   Swords,
@@ -52,6 +53,7 @@ type MultiplayerArenaProps = {
   soundEnabled: boolean;
   recentMatches: WordQuestDashboardData["recentMatches"];
   initialMatchId?: string | null;
+  initialInviteCode?: string | null;
   onMatchIdChange?: (matchId: string | null) => void;
   onRefreshDashboard: () => Promise<void> | void;
   onBackHome: () => void;
@@ -79,6 +81,7 @@ export function MultiplayerArena({
   soundEnabled,
   recentMatches,
   initialMatchId = null,
+  initialInviteCode = null,
   onMatchIdChange,
   onRefreshDashboard,
   onBackHome,
@@ -91,10 +94,17 @@ export function MultiplayerArena({
   const [createIsland, setCreateIsland] = useState<IslandId>("welcome_island");
   const [createLang, setCreateLang] = useState<Lang>(defaultLearningLang);
   const [createCount, setCreateCount] = useState<"5" | "6" | "8">("6");
-  const [joinCode, setJoinCode] = useState("");
+  const [joinCode, setJoinCode] = useState(initialInviteCode ? initialInviteCode.toUpperCase() : "");
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [sharedLink, setSharedLink] = useState(false);
+
+  useEffect(() => {
+    if (initialInviteCode) {
+      setJoinCode(initialInviteCode.toUpperCase());
+    }
+  }, [initialInviteCode]);
 
   // Active gameplay state
   const [feedback, setFeedback] = useState<MultiplayerAnswerFeedback | null>(null);
@@ -219,6 +229,32 @@ export function MultiplayerArena({
       await navigator.clipboard.writeText(code);
       setCopiedCode(true);
       window.setTimeout(() => setCopiedCode(false), 1800);
+    } catch {
+      // Ignore clipboard denials in sandboxed views
+    }
+  };
+
+  const handleShareInviteLink = async (code: string) => {
+    if (typeof window === "undefined") return;
+    const shareUrl = `${window.location.origin}/games/wordquest?screen=multiplayer&invite=${encodeURIComponent(code)}`;
+    try {
+      if (typeof navigator.share === "function") {
+        await navigator.share({
+          title: "WordQuest Multiplayer",
+          text: `${t("შემომიერთდი WordQuest არენაში! კოდი:")} ${code}`,
+          url: shareUrl,
+        });
+        setSharedLink(true);
+        window.setTimeout(() => setSharedLink(false), 2000);
+        return;
+      }
+    } catch {
+      // Fall back to clipboard if share sheet dismissed or unsupported
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setSharedLink(true);
+      window.setTimeout(() => setSharedLink(false), 2000);
     } catch {
       // Ignore clipboard denials in sandboxed views
     }
@@ -495,15 +531,25 @@ export function MultiplayerArena({
                 {match.inviteCode}
               </div>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => void handleCopyCode(match.inviteCode)}
-              className="min-h-11 gap-2 rounded-xl border-amber-400/40"
-            >
-              <Copy className="h-4 w-4" />
-              <span>{copiedCode ? t("დაკოპირდა!") : t("კოპირება")}</span>
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void handleCopyCode(match.inviteCode)}
+                className="min-h-11 gap-2 rounded-xl border-amber-400/40"
+              >
+                <Copy className="h-4 w-4" />
+                <span>{copiedCode ? t("დაკოპირდა!") : t("კოპირება")}</span>
+              </Button>
+              <Button
+                type="button"
+                onClick={() => void handleShareInviteLink(match.inviteCode)}
+                className="min-h-11 gap-2 rounded-xl bg-gold text-primary-foreground shadow-glow"
+              >
+                <Share2 className="h-4 w-4" />
+                <span>{sharedLink ? t("ბმული დაკოპირდა!") : t("მეგობრის მოწვევა")}</span>
+              </Button>
+            </div>
           </div>
 
           {actionError ? (
@@ -648,6 +694,22 @@ export function MultiplayerArena({
           </div>
         ) : isFinishedSelf ? (
           <div className="rounded-3xl luxury-card space-y-4 p-8 text-center">
+            {feedback && feedback.questionIndex === currentQuestionIndex - 1 ? (
+              <div
+                data-testid="wordquest-mp-feedback"
+                className={cn(
+                  "mx-auto max-w-md rounded-2xl border p-4 text-start",
+                  feedback.isCorrect ? "border-emerald-500/40 bg-emerald-500/10" : "border-rose-500/40 bg-rose-500/10",
+                )}
+              >
+                <p className="font-bold">
+                  {feedback.isCorrect
+                    ? `+${feedback.pointsAwarded} ${t("ქულა!")}`
+                    : `${t("სწორი პასუხი:")} ${feedback.correctChoice}`}
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">{feedback.explanation}</p>
+              </div>
+            ) : null}
             <LexiFox mood="celebration" size="md" className="mx-auto" />
             <h3 className="font-display text-2xl font-bold">{t("ყველა კითხვა დასრულებულია!")}</h3>
             <p className="text-sm text-muted-foreground">
@@ -673,10 +735,11 @@ export function MultiplayerArena({
               </Button>
             </div>
 
-            {feedback && feedback.questionIndex === currentQuestionIndex ? (
+            {feedback && feedback.questionIndex === currentQuestionIndex - 1 ? (
               <div
+                data-testid="wordquest-mp-feedback"
                 className={cn(
-                  "rounded-2xl border p-4",
+                  "animate-rise rounded-2xl border p-4",
                   feedback.isCorrect ? "border-emerald-500/40 bg-emerald-500/10" : "border-rose-500/40 bg-rose-500/10",
                 )}
               >

@@ -35,7 +35,7 @@ import {
   hydrateLearningCloudSync,
   pushLearningStateToCloud,
 } from "../lib/learning-sync";
-import { supabase } from "@/integrations/supabase/client";
+import { isSupabaseConfigured, supabase } from "@/integrations/supabase/client";
 import { Toaster } from "../components/ui/sonner";
 
 function NotFoundComponent() {
@@ -215,6 +215,7 @@ function RootComponent() {
   });
 
   const { ready, user } = useAuth();
+  const authGuardRequired = isSupabaseConfigured();
 
   // These pages remain accessible without signing in.
   const isPublicRoute =
@@ -223,9 +224,9 @@ function RootComponent() {
     pathname === "/reset-password" ||
     pathname === "/reset-password/";
 
-  // Redirect every other page to authentication when signed out.
+  // Redirect every other page to authentication when signed out and Supabase auth is configured.
   useEffect(() => {
-    if (!ready || user || isPublicRoute) return;
+    if (!authGuardRequired || !ready || user || isPublicRoute) return;
 
     console.info("[auth] route guard redirect -> /auth", { pathname });
     void router.navigate({
@@ -233,7 +234,7 @@ function RootComponent() {
       search: { redirect: pathname },
       replace: true,
     });
-  }, [ready, user, isPublicRoute, pathname, router]);
+  }, [authGuardRequired, ready, user, isPublicRoute, pathname, router]);
 
   useEffect(() => {
     migrateLegacyCoursesIfNeeded();
@@ -312,8 +313,8 @@ function RootComponent() {
     };
   }, [router, queryClient]);
 
-  // Never render protected content before authentication is confirmed.
-  if (!isPublicRoute && (!ready || !user)) {
+  // Never render protected content before authentication is confirmed when Supabase is configured.
+  if (authGuardRequired && !isPublicRoute && (!ready || !user)) {
     return (
       <QueryClientProvider client={queryClient}>
         <LangProvider initial={uiLang}>

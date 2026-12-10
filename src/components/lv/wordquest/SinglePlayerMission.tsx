@@ -1,6 +1,6 @@
 // Interactive runner for all 6 WordQuest Single-Player mini-games:
 // Word Hunt, Listening Quest, Sentence Builder (Drag & Drop + Tap), 3D Memory Match, Speaking Quest, and Boss Battle.
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -153,8 +153,15 @@ export function SinglePlayerMission({
     Array<{ index: number; choice: string; responseMs: number; isCorrect: boolean }>
   >([]);
   const questionStartRef = useRef<number>(Date.now());
+  const autoAdvanceTimerRef = useRef<number | null>(null);
+  const choiceAnswersRef = useRef<
+    Array<{ index: number; choice: string; responseMs: number; isCorrect: boolean }>
+  >([]);
+  const playerHeartsRef = useRef<number>(3);
+  const maxComboRef = useRef<number>(0);
   const [bossHp, setBossHp] = useState<number>(mission.bossMaxHp ?? 100);
   const [playerHearts, setPlayerHearts] = useState(3);
+  const [bossHitAnim, setBossHitAnim] = useState(false);
   const [ttsAvailable, setTtsAvailable] = useState(true);
 
   useEffect(() => {
@@ -168,13 +175,81 @@ export function SinglePlayerMission({
     }
   }, [mission.mode, qIdx, choiceQuestions, learningLang]);
 
+  const advanceChoiceQuestion = useCallback(async () => {
+    if (autoAdvanceTimerRef.current !== null) {
+      window.clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+    }
+    if (submitting) return;
+    const isLast =
+      qIdx + 1 >= choiceQuestions.length || (mission.mode === "boss" && playerHeartsRef.current <= 0);
+    if (!isLast) {
+      setQIdx((i) => i + 1);
+      setSelectedChoice(null);
+      setChoiceFeedback(null);
+      setLexiMood("idle");
+      return;
+    }
+
+    setSubmitting(true);
+    const answersSnapshot = choiceAnswersRef.current;
+    const correctCount = answersSnapshot.filter((a) => a.isCorrect).length;
+    const fastCount = answersSnapshot.filter((a) => a.isCorrect && a.responseMs <= 5500).length;
+    const defeatedBoss = mission.mode !== "boss" || playerHeartsRef.current > 0;
+    playWordQuestTone(defeatedBoss ? "win" : "miss", soundEnabled);
+    await onFinish({
+      missionId: mission.id,
+      courseLang: learningLang,
+      explanationLang,
+      seed,
+      answers: answersSnapshot.map((a) => ({
+        index: a.index,
+        choice: a.choice,
+        responseMs: a.responseMs,
+      })),
+      localSummaryFallback: {
+        correctCount,
+        totalCount: choiceQuestions.length,
+        fastCount,
+        maxCombo: maxComboRef.current,
+      },
+    });
+  }, [
+    choiceQuestions.length,
+    explanationLang,
+    learningLang,
+    mission.id,
+    mission.mode,
+    onFinish,
+    qIdx,
+    seed,
+    soundEnabled,
+    submitting,
+  ]);
+
+  useEffect(() => {
+    if (!choiceFeedback || submitting) return;
+    const delayMs = mission.mode === "word_hunt" ? 1400 : 1900;
+    autoAdvanceTimerRef.current = window.setTimeout(() => {
+      autoAdvanceTimerRef.current = null;
+      void advanceChoiceQuestion();
+    }, delayMs);
+    return () => {
+      if (autoAdvanceTimerRef.current !== null) {
+        window.clearTimeout(autoAdvanceTimerRef.current);
+        autoAdvanceTimerRef.current = null;
+      }
+    };
+  }, [choiceFeedback, submitting, mission.mode, advanceChoiceQuestion]);
+
   const submitChoiceAnswer = (option: string) => {
     const q = choiceQuestions[qIdx];
     if (!q || choiceFeedback || submitting) return;
     const responseMs = Math.max(200, Date.now() - questionStartRef.current);
     const isCorrect = option === q.correctAnswer;
 
-    const nextAnswers = [...choiceAnswers, { index: qIdx, choice: option, responseMs, isCorrect }];
+    const nextAnswers = [...choiceAnswersRef.current, { index: qIdx, choice: option, responseMs, isCorrect }];
+    choiceAnswersRef.current = nextAnswers;
     setChoiceAnswers(nextAnswers);
     setSelectedChoice(option);
     setChoiceFeedback({
@@ -186,58 +261,35 @@ export function SinglePlayerMission({
     if (isCorrect) {
       const nextCombo = combo + 1;
       setCombo(nextCombo);
-      setMaxCombo((m) => Math.max(m, nextCombo));
+      const nextMaxCombo = Math.max(maxComboRef.current, nextCombo);
+      maxComboRef.current = nextMaxCombo;
+      setMaxCombo(nextMaxCombo);
       setLexiMood("victory");
       setLexiLine(nextCombo >= 3 ? t("სუპერ სერია! ბრწყინვალედ მიდიხარ!") : t("ზუსტად! ყოჩაღ!"));
       playWordQuestTone("hit", soundEnabled);
       if (mission.mode === "boss") {
         const dmg = Math.ceil((mission.bossMaxHp ?? 100) / Math.max(1, choiceQuestions.length - 1));
         setBossHp((hp) => Math.max(0, hp - dmg));
+        setBossHitAnim(true);
+        window.setTimeout(() => setBossHitAnim(false), 450);
       }
     } else {
       setCombo(0);
       setLexiMood("thinking");
-      setLexiLine(t("არა უშავს! ნახე განმარტება და გააგრძელე."));
       playWordQuestTone("miss", soundEnabled);
       if (mission.mode === "boss") {
-        setPlayerHearts((h) => Math.max(0, h - 1));
+        const nextHearts = Math.max(0, playerHeartsRef.current - 1);
+        playerHeartsRef.current = nextHearts;
+        setPlayerHearts(nextHearts);
+        setLexiLine(
+          nextHearts === 0
+            ? t("გული ამოიწურა — არ დანებდე, თავიდან სცადე!")
+            : t("არა უშავს! ნახე განმარტება და გააგრძელე."),
+        );
+      } else {
+        setLexiLine(t("არა უშავს! ნახე განმარტება და გააგრძელე."));
       }
     }
-  };
-
-  const advanceChoiceQuestion = async () => {
-    if (submitting) return;
-    const isLast =
-      qIdx + 1 >= choiceQuestions.length || (mission.mode === "boss" && playerHearts <= 0);
-    if (!isLast) {
-      setQIdx((i) => i + 1);
-      setSelectedChoice(null);
-      setChoiceFeedback(null);
-      setLexiMood("idle");
-      return;
-    }
-
-    setSubmitting(true);
-    playWordQuestTone("win", soundEnabled);
-    const correctCount = choiceAnswers.filter((a) => a.isCorrect).length;
-    const fastCount = choiceAnswers.filter((a) => a.isCorrect && a.responseMs <= 5500).length;
-    await onFinish({
-      missionId: mission.id,
-      courseLang: learningLang,
-      explanationLang,
-      seed,
-      answers: choiceAnswers.map((a) => ({
-        index: a.index,
-        choice: a.choice,
-        responseMs: a.responseMs,
-      })),
-      localSummaryFallback: {
-        correctCount,
-        totalCount: choiceQuestions.length,
-        fastCount,
-        maxCombo,
-      },
-    });
   };
 
   // ---- Sentence Builder state (Drag & Drop + Click/Tap) ----
@@ -288,6 +340,12 @@ export function SinglePlayerMission({
     e.preventDefault();
     const id = e.dataTransfer.getData("text/plain");
     if (id) moveTokenToAnswer(id);
+  };
+
+  const handleDropToBank = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const id = e.dataTransfer.getData("text/plain");
+    if (id) moveTokenToBank(id);
   };
 
   const checkSentence = () => {
@@ -621,7 +679,12 @@ export function SinglePlayerMission({
 
       {/* BOSS HUD (for boss mode) */}
       {mission.mode === "boss" ? (
-        <div className="rounded-3xl border border-rose-500/35 bg-gradient-to-br from-rose-950/75 via-slate-900 to-amber-950/60 p-4 text-slate-100 shadow-2xl md:p-5">
+        <div
+          className={cn(
+            "rounded-3xl border border-rose-500/35 bg-gradient-to-br from-rose-950/75 via-slate-900 to-amber-950/60 p-4 text-slate-100 shadow-2xl md:p-5",
+            bossHitAnim && "animate-shake",
+          )}
+        >
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div className="grid h-14 w-14 place-items-center rounded-2xl border border-rose-400/40 bg-rose-500/20 text-3xl shadow-inner">
@@ -778,7 +841,12 @@ export function SinglePlayerMission({
                       </div>
                     </div>
 
-                    <div className="mt-4 flex justify-end">
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {mission.mode === "boss" && playerHearts <= 0
+                          ? t("ბრძოლა დასრულდა — შეგიძლია ხელახლა სცადო")
+                          : t("შემდეგი კითხვა ავტომატურად იტვირთება...")}
+                      </span>
                       <Button
                         type="button"
                         disabled={submitting}
@@ -836,9 +904,11 @@ export function SinglePlayerMission({
                         <button
                           key={tok.id}
                           type="button"
+                          draggable={!sentenceChecked}
+                          onDragStart={(e) => handleDragStart(e, tok.id)}
                           disabled={Boolean(sentenceChecked)}
                           onClick={() => moveTokenToBank(tok.id)}
-                          className="press min-h-11 rounded-xl border border-primary/50 bg-primary/15 px-3.5 py-2 text-sm font-semibold text-foreground"
+                          className="press min-h-11 cursor-grab rounded-xl border border-primary/50 bg-primary/15 px-3.5 py-2 text-sm font-semibold text-foreground active:cursor-grabbing"
                         >
                           {tok.text}
                         </button>
@@ -847,8 +917,13 @@ export function SinglePlayerMission({
                   )}
                 </div>
 
-                {/* Available Word Bank */}
-                <div className="flex flex-wrap gap-2.5">
+                {/* Available Word Bank (supports drop back to bank) */}
+                <div
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={handleDropToBank}
+                  data-testid="sentence-bank"
+                  className="flex min-h-[54px] flex-wrap gap-2.5 rounded-2xl border border-border/50 bg-secondary/15 p-2.5"
+                >
                   {bankTokens.map((tok) => (
                     <button
                       key={tok.id}
