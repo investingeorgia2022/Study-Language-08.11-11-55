@@ -612,22 +612,34 @@ export function createLexiFox3D(
   furTufts.instanceMatrix.needsUpdate = true;
   headPivot.add(furTufts);
 
-  // Forehead orange fur crest tuft
+  // Flowing forehead crest locks: tapered, swept-back sculpted fur instead of blobs.
   for (let f = 0; f < 3; f++) {
-    const crest = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.095 - f * 0.012, 10, 8)), furMat);
-    crest.position.set((f - 1) * 0.048, 0.27 - f * 0.01, 0.14 - f * 0.04);
-    crest.scale.set(0.7, 1.35, 1.15);
-    crest.rotation.x = -0.35;
+    const x = (f - 1) * 0.052;
+    const crest = new THREE.Mesh(createTaperedOrganicTube(reg, [
+      new THREE.Vector3(x * 0.72, 0.205, 0.105 - f * 0.018),
+      new THREE.Vector3(x, 0.265, 0.145 - f * 0.018),
+      new THREE.Vector3(x * 1.12, 0.315 - Math.abs(f - 1) * 0.012, 0.205 - f * 0.018),
+      new THREE.Vector3(x * 1.28, 0.345 - Math.abs(f - 1) * 0.018, 0.245 - f * 0.018),
+    ], [0.058, 0.052, 0.028, 0.001], 16, 22), furMat);
+    crest.castShadow = true;
     headPivot.add(crest);
   }
 
-  // Multi-layered Plush Cream Cheek Fluff Tufts (3 sculpted tufts per cheek!)
+  // Plush cream cheek silhouette built from six curved tapered locks.
   for (const side of [-1, 1] as const) {
     for (let t = 0; t < 3; t++) {
-      const cheekTuft = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.135 - t * 0.02, 12, 10)), creamMat);
-      cheekTuft.position.set(side * (0.21 + t * 0.065), -0.09 + t * 0.035, 0.14 - t * 0.045);
-      cheekTuft.scale.set(1.22, 0.72, 0.85);
-      cheekTuft.rotation.z = side * (0.18 + t * 0.22);
+      const x = side * (0.17 + t * 0.057);
+      const y = -0.045 + t * 0.018;
+      const z = 0.155 - t * 0.035;
+      const radius = 0.074 - t * 0.008;
+      const cheekTuft = new THREE.Mesh(createTaperedOrganicTube(reg, [
+        new THREE.Vector3(x - side * 0.045, y + 0.075, z - 0.018),
+        new THREE.Vector3(x, y + 0.018, z + 0.018),
+        new THREE.Vector3(x + side * 0.035, y - 0.045, z + 0.012),
+        new THREE.Vector3(x + side * 0.078, y - 0.105, z - 0.012),
+      ], [radius * 0.64, radius, radius * 0.68, 0.001], 18, 24), creamMat);
+      cheekTuft.castShadow = true;
+      cheekTuft.receiveShadow = true;
       headPivot.add(cheekTuft);
     }
   }
