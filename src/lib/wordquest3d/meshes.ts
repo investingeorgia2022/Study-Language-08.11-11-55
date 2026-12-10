@@ -679,15 +679,17 @@ export function createLexiFox3D(
   const eyeL = makeEye(-1);
   const eyeR = makeEye(1);
 
-  // Tall Curved Fox Ears via LatheGeometry + Inner Peach Fluff & Dark Tips
-  const earProfile = [
+  // Sculpted fox ears: smooth lathed outer shell with inset, curved organic inner fur.
+  const earProfileControl = [
     new THREE.Vector2(0.14, 0),
-    new THREE.Vector2(0.125, 0.12),
-    new THREE.Vector2(0.085, 0.25),
-    new THREE.Vector2(0.038, 0.36),
-    new THREE.Vector2(0.005, 0.42),
+    new THREE.Vector2(0.132, 0.075),
+    new THREE.Vector2(0.108, 0.17),
+    new THREE.Vector2(0.073, 0.27),
+    new THREE.Vector2(0.034, 0.365),
+    new THREE.Vector2(0.004, 0.425),
   ];
-  const earOuterGeo = reg.trackGeo(new THREE.LatheGeometry(earProfile, 12));
+  const earProfile = new THREE.SplineCurve(earProfileControl).getPoints(36);
+  const earOuterGeo = reg.trackGeo(new THREE.LatheGeometry(earProfile, 32));
   const makeEar = (side: -1 | 1) => {
     const eg = new THREE.Group();
     eg.position.set(side * 0.21, 0.23, -0.01);
@@ -695,15 +697,29 @@ export function createLexiFox3D(
     eg.rotation.y = side * 0.18;
 
     const outer = new THREE.Mesh(earOuterGeo, furMat);
-    outer.scale.set(1.0, 1.0, 0.65);
+    outer.scale.set(1.0, 1.0, 0.68);
     outer.castShadow = true;
-    const inner = new THREE.Mesh(reg.trackGeo(new THREE.ConeGeometry(0.082, 0.27, 8)), earInnerMat);
-    inner.position.set(0, 0.16, 0.036);
-    inner.scale.set(1, 1, 0.45);
-    const tip = new THREE.Mesh(reg.trackGeo(new THREE.ConeGeometry(0.05, 0.12, 10)), darkFurMat);
-    tip.position.y = 0.36;
-    tip.scale.set(1, 1, 0.65);
-    eg.add(outer, inner, tip);
+    outer.receiveShadow = true;
+
+    const inner = new THREE.Mesh(createTaperedOrganicTube(reg, [
+      new THREE.Vector3(0, 0.035, 0.052),
+      new THREE.Vector3(0, 0.105, 0.064),
+      new THREE.Vector3(0, 0.195, 0.058),
+      new THREE.Vector3(0, 0.285, 0.041),
+      new THREE.Vector3(0, 0.355, 0.018),
+    ], [0.068, 0.061, 0.047, 0.027, 0.004], 20, 28), earInnerMat);
+    inner.scale.set(0.88, 1.0, 0.30);
+    inner.castShadow = true;
+
+    const darkTip = new THREE.Mesh(createTaperedOrganicTube(reg, [
+      new THREE.Vector3(0, 0.325, 0.018),
+      new THREE.Vector3(0, 0.365, 0.016),
+      new THREE.Vector3(0, 0.405, 0.009),
+      new THREE.Vector3(0, 0.425, 0.002),
+    ], [0.038, 0.029, 0.014, 0.001], 16, 18), darkFurMat);
+    darkTip.scale.set(0.92, 1.0, 0.30);
+
+    eg.add(outer, inner, darkTip);
     headPivot.add(eg);
     return eg;
   };
