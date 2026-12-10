@@ -10,6 +10,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { safePath, useAuth } from "@/lib/auth";
 import { useT } from "@/lib/i18n";
 
+const APP_URL = "https://linguavision.net";
+
 export const Route = createFileRoute("/auth")({
   validateSearch: zodValidator(
     z.object({
@@ -51,7 +53,7 @@ export function GoogleButton({ label }: { label: string }) {
           const { error } = await supabase.auth.signInWithOAuth({
             provider: "google",
             options: {
-              redirectTo: `${window.location.origin}/auth`,
+              redirectTo: `${APP_URL}/auth`,
             },
           });
 
@@ -169,7 +171,7 @@ function AuthPage() {
               email: cleanEmail,
               password,
               options: {
-                emailRedirectTo: `${window.location.origin}/auth`,
+                emailRedirectTo: `${APP_URL}/auth`,
               },
             });
 
@@ -202,7 +204,7 @@ function AuthPage() {
       const r = await supabase.auth.resetPasswordForEmail(
         email.trim(),
         {
-          redirectTo: `${window.location.origin}/reset-password`,
+          redirectTo: `${APP_URL}/reset-password`,
         },
       );
 
@@ -342,4 +344,4 @@ function AuthPage() {
       </div>
     </main>
   );
-        }
+}
