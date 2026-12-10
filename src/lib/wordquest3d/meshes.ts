@@ -384,8 +384,8 @@ export function createLexiFox3D(
   // Sculpted Flared Adventure Tunic Coat via LatheGeometry (organic waist taper & hem flare!)
   const tunicProfile = [
     new THREE.Vector2(0.01, 0.12),
-    new THREE.Vector2(0.285, 0.12),
-    new THREE.Vector2(0.205, 0.20),
+    new THREE.Vector2(0.215, 0.12),
+    new THREE.Vector2(0.19, 0.20),
     new THREE.Vector2(0.19, 0.29),
     new THREE.Vector2(0.255, 0.48),
     new THREE.Vector2(0.285, 0.62),
@@ -397,7 +397,7 @@ export function createLexiFox3D(
   bodyPivot.add(tunicBody);
 
   // Gold embroidered lower tunic trim ring
-  const tunicTrim = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.295, 0.018, 8, 22)), goldMat);
+  const tunicTrim = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.225, 0.018, 8, 22)), goldMat);
   tunicTrim.rotation.x = Math.PI / 2;
   tunicTrim.position.y = 0.12;
   bodyPivot.add(tunicTrim);
@@ -675,21 +675,21 @@ export function createLexiFox3D(
     const leg = new THREE.Group();
     // Longer, clearly separated upright legs: the silhouette must read as a
     // two-legged fox adventurer, never as a fox running on all fours.
-    leg.position.set(side * 0.26, 0, 0.105);
+    leg.position.set(side * 0.29, 0, 0.105);
     // Separate upper-leg, knee and lower-leg forms make the upright anatomy
     // readable in motion instead of one continuous animal-like hind limb.
-    const thigh = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.082, 0.22, 12, 14)), trousersMat);
-    thigh.position.set(0, -0.105, 0);
+    const thigh = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.09, 0.24, 12, 14)), trousersMat);
+    thigh.position.set(0, -0.115, 0);
     thigh.castShadow = true;
-    const knee = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.073, 16, 14)), trousersMat);
-    knee.position.set(0, -0.285, 0.018);
+    const knee = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.078, 16, 14)), trousersMat);
+    knee.position.set(0, -0.305, 0.018);
     knee.scale.set(1.02, 0.94, 0.92);
     knee.castShadow = true;
-    const shin = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.064, 0.19, 10, 12)), trousersMat);
-    shin.position.set(0, -0.405, 0);
+    const shin = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.068, 0.19, 10, 12)), trousersMat);
+    shin.position.set(0, -0.415, 0);
     shin.castShadow = true;
-    const kneeSeam = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.069, 0.009, 6, 16)), leatherMat);
-    kneeSeam.position.set(0, -0.285, 0.012);
+    const kneeSeam = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.074, 0.009, 6, 16)), leatherMat);
+    kneeSeam.position.set(0, -0.305, 0.012);
     kneeSeam.rotation.x = Math.PI / 2;
     const bootCuff = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.092, 0.082, 0.075, 16)), leatherMat);
     bootCuff.position.y = -0.24;
