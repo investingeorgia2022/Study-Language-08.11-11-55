@@ -218,12 +218,16 @@ function RootComponent() {
 
   // These pages remain accessible without signing in.
   const isPublicRoute =
-    pathname === "/auth" || pathname === "/reset-password";
+    pathname === "/auth" ||
+    pathname === "/auth/" ||
+    pathname === "/reset-password" ||
+    pathname === "/reset-password/";
 
   // Redirect every other page to authentication when signed out.
   useEffect(() => {
     if (!ready || user || isPublicRoute) return;
 
+    console.info("[auth] route guard redirect -> /auth", { pathname });
     void router.navigate({
       to: "/auth",
       search: { redirect: pathname },
@@ -234,11 +238,18 @@ function RootComponent() {
   useEffect(() => {
     migrateLegacyCoursesIfNeeded();
 
-    const syncCloud = async () => {
+    let syncInFlight = false;
+    let lastSyncedUserId: string | null = null;
+
+    const syncCloud = async (force = false) => {
+      if (syncInFlight) return;
+      syncInFlight = true;
       try {
         const { data } = await supabase.auth.getUser();
 
         if (!data.user) return;
+        if (!force && lastSyncedUserId === data.user.id) return;
+        lastSyncedUserId = data.user.id;
 
         const localCourses = getCourses();
         const localPrefs = getPreferences();
@@ -267,10 +278,10 @@ function RootComponent() {
         await hydrateLearningCloudSync();
       } catch {
         // Local-first fallback remains active when offline or unconfigured.
+      } finally {
+        syncInFlight = false;
       }
     };
-
-    void syncCloud();
 
     const onOnline = () => {
       void pushLearningStateToCloud().then(() =>
@@ -284,11 +295,12 @@ function RootComponent() {
       void router.invalidate();
 
       if (event === "SIGNED_OUT") {
+        lastSyncedUserId = null;
         queryClient.clear();
       } else {
         void queryClient.invalidateQueries();
 
-        if (event === "SIGNED_IN") {
+        if (event === "INITIAL_SESSION" || event === "SIGNED_IN") {
           void syncCloud();
         }
       }

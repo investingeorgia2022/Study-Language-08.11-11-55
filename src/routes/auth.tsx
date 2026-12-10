@@ -13,6 +13,51 @@ import { useT } from "@/lib/i18n";
 
 const APP_URL = "https://www.linguavision.net";
 
+function getAuthRedirectOrigin(): string {
+  if (typeof window !== "undefined" && window.location?.origin) {
+    return window.location.origin;
+  }
+  return APP_URL;
+}
+
+function hasPkceVerifierInStorage(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key && key.includes("-code-verifier")) {
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function stripAuthQueryParams(keys: string[]) {
+  if (typeof window === "undefined") return;
+  const clean = new URL(window.location.href);
+  let changed = false;
+  for (const key of keys) {
+    if (clean.searchParams.has(key)) {
+      clean.searchParams.delete(key);
+      changed = true;
+    }
+  }
+  if (clean.hash) {
+    clean.hash = "";
+    changed = true;
+  }
+  if (changed) {
+    window.history.replaceState(
+      window.history.state,
+      "",
+      clean.pathname + clean.search,
+    );
+  }
+}
+
 export const Route = createFileRoute("/auth")({
   validateSearch: zodValidator(
     z.object({
@@ -51,18 +96,33 @@ export function GoogleButton({ label }: { label: string }) {
         setBusy(true);
 
         try {
+          const origin = getAuthRedirectOrigin();
+          const redirectTo = `${origin}/auth`;
+          console.info("[auth] starting google oauth", {
+            origin,
+            redirectTo,
+          });
+
           const { error } = await supabase.auth.signInWithOAuth({
             provider: "google",
             options: {
-              redirectTo: `${APP_URL}/auth`,
+              redirectTo,
             },
           });
 
           if (error) {
+            console.error("[auth] signInWithOAuth error", {
+              name: error.name,
+              message: error.message,
+              status: error.status,
+            });
             toast.error(error.message);
             setBusy(false);
           }
         } catch (error) {
+          console.error("[auth] signInWithOAuth threw", {
+            message: error instanceof Error ? error.message : String(error),
+          });
           toast.error(
             error instanceof Error ? error.message : "Google login failed",
           );
@@ -112,56 +172,148 @@ function AuthPage() {
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [resetSent, setResetSent] = useState(false);
+  const [callbackPending, setCallbackPending] = useState(false);
+  const [callbackError, setCallbackError] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     const search = new URLSearchParams(window.location.search);
     const hash = new URLSearchParams(
       window.location.hash.replace(/^#/, ""),
     );
 
-    const err =
+    const urlErr =
       search.get("error_description") ||
       search.get("error") ||
       hash.get("error_description") ||
       hash.get("error");
 
-    if (err) {
-      toast.error(t("ვერ მოხერხდა: {m}", { m: err }));
-
-      const clean = new URL(window.location.href);
-      ["error", "error_code", "error_description"].forEach((key) =>
-        clean.searchParams.delete(key),
-      );
-      clean.hash = "";
-
-      window.history.replaceState(
-        window.history.state,
-        "",
-        clean.pathname + clean.search,
-      );
+    if (urlErr) {
+      const msg = t("ვერ მოხერხდა: {m}", { m: urlErr });
+      console.error("[auth] oauth redirect error param", { message: urlErr });
+      setCallbackError(msg);
+      toast.error(msg);
+      stripAuthQueryParams(["error", "error_code", "error_description"]);
+      return;
     }
+
+    const hasCode = search.has("code");
+    if (!hasCode) return;
+
+    const hasVerifier = hasPkceVerifierInStorage();
+    console.info("[auth] oauth callback detected", {
+      origin: window.location.origin,
+      hasCode: true,
+      hasVerifier,
+    });
+
+    setCallbackPending(true);
+    setCallbackError(null);
+
+    const resolveCallback = async () => {
+      try {
+        const authWithInit = supabase.auth as typeof supabase.auth & {
+          initialize?: () => Promise<{ error: { name?: string; message: string; status?: number } | null }>;
+        };
+        if (typeof authWithInit.initialize === "function") {
+          const initRes = await authWithInit.initialize();
+          if (cancelled) return;
+          if (initRes?.error) {
+            const msg = t("ვერ მოხერხდა: {m}", { m: initRes.error.message });
+            console.error("[auth] pkce initialize failed", {
+              name: initRes.error.name,
+              message: initRes.error.message,
+              status: initRes.error.status,
+              hasVerifier,
+            });
+            setCallbackError(msg);
+            toast.error(msg);
+            stripAuthQueryParams(["code", "sb_flow_id"]);
+            setCallbackPending(false);
+            return;
+          }
+        }
+
+        const { data, error } = await supabase.auth.getSession();
+        if (cancelled) return;
+
+        if (error) {
+          const msg = t("ვერ მოხერხდა: {m}", { m: error.message });
+          console.error("[auth] getSession after callback failed", {
+            name: error.name,
+            message: error.message,
+          });
+          setCallbackError(msg);
+          toast.error(msg);
+          stripAuthQueryParams(["code", "sb_flow_id"]);
+          setCallbackPending(false);
+          return;
+        }
+
+        if (!data.session) {
+          const msg = t("ვერ მოხერხდა. სცადე ხელახლა.");
+          console.error("[auth] pkce callback finished without session", {
+            origin: window.location.origin,
+            hasVerifier,
+          });
+          setCallbackError(msg);
+          toast.error(msg);
+          stripAuthQueryParams(["code", "sb_flow_id"]);
+          setCallbackPending(false);
+          return;
+        }
+
+        console.info("[auth] pkce callback succeeded", {
+          origin: window.location.origin,
+          hasUser: Boolean(data.session.user),
+        });
+      } catch (err) {
+        if (cancelled) return;
+        const rawMsg = err instanceof Error ? err.message : String(err);
+        const msg = t("ვერ მოხერხდა: {m}", { m: rawMsg });
+        console.error("[auth] callback resolution exception", { message: rawMsg });
+        setCallbackError(msg);
+        toast.error(msg);
+        stripAuthQueryParams(["code", "sb_flow_id"]);
+        setCallbackPending(false);
+      }
+    };
+
+    void resolveCallback();
+    return () => {
+      cancelled = true;
+    };
   }, [t]);
 
   useEffect(() => {
-    if (redirect) {
-      sessionStorage.setItem("lv.authNext", redirect);
-    }
+    try {
+      if (redirect) {
+        sessionStorage.setItem("lv.authNext", redirect);
+      }
 
-    if (ready && user) {
-      const next = safePath(
-        sessionStorage.getItem("lv.authNext") ?? redirect,
-      );
+      if (ready && user) {
+        const next = safePath(
+          sessionStorage.getItem("lv.authNext") ?? redirect,
+        );
 
-      sessionStorage.removeItem("lv.authNext");
-      void navigate({ to: next, replace: true });
+        sessionStorage.removeItem("lv.authNext");
+        console.info("[auth] authenticated, navigating into app", { next });
+        void navigate({ to: next, replace: true });
+      }
+    } catch {
+      if (ready && user) {
+        void navigate({ to: safePath(redirect), replace: true });
+      }
     }
   }, [ready, user, redirect, navigate]);
 
   const submit = async () => {
     const cleanEmail = email.trim();
     setBusy(true);
+    setCallbackError(null);
 
     try {
+      const origin = getAuthRedirectOrigin();
       const r =
         mode === "in"
           ? await supabase.auth.signInWithPassword({
@@ -172,7 +324,7 @@ function AuthPage() {
               email: cleanEmail,
               password,
               options: {
-                emailRedirectTo: `${APP_URL}/auth`,
+                emailRedirectTo: `${origin}/auth`,
               },
             });
 
@@ -202,10 +354,11 @@ function AuthPage() {
     setBusy(true);
 
     try {
+      const origin = getAuthRedirectOrigin();
       const r = await supabase.auth.resetPasswordForEmail(
         email.trim(),
         {
-          redirectTo: `${APP_URL}/reset-password`,
+          redirectTo: `${origin}/reset-password`,
         },
       );
 
@@ -239,7 +392,24 @@ function AuthPage() {
               )}
         </p>
 
-        {sent ? (
+        {callbackError && (
+          <p
+            role="alert"
+            className="mt-4 rounded-2xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
+          >
+            {callbackError}
+          </p>
+        )}
+
+        {callbackPending ? (
+          <div
+            role="status"
+            aria-busy="true"
+            className="mt-6 rounded-2xl bg-secondary p-4 text-center text-sm text-muted-foreground"
+          >
+            {t("იტვირთება…")}
+          </div>
+        ) : sent ? (
           <p role="status" className="mt-6 rounded-2xl bg-secondary p-4 text-sm">
             {t("შეამოწმე ელფოსტა და დაადასტურე ანგარიში, შემდეგ შედი.")}
           </p>

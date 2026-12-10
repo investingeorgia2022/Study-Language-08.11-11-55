@@ -44,10 +44,30 @@ export function startAuth(
 
       if (!allowedEvents.includes(event)) return;
 
-      setAuthState({
-        ready: true,
-        user: session?.user ?? null,
+      const nextUser = session?.user ?? null;
+      const prevUserId = state.user?.id ?? null;
+      const nextUserId = nextUser?.id ?? null;
+      const userChanged = prevUserId !== nextUserId;
+      const shouldUpdate =
+        !state.ready ||
+        userChanged ||
+        event === "USER_UPDATED" ||
+        event === "PASSWORD_RECOVERY" ||
+        event === "SIGNED_OUT";
+
+      console.info("[auth] state change", {
+        event,
+        hasSession: Boolean(session),
+        hasUser: Boolean(nextUser),
+        userChanged,
       });
+
+      if (shouldUpdate) {
+        setAuthState({
+          ready: true,
+          user: nextUser,
+        });
+      }
 
       onAuthEvent(event);
     });
@@ -73,11 +93,13 @@ export function safePath(path: string | undefined): string {
     path &&
     path.startsWith("/") &&
     !path.startsWith("//") &&
-    !path.includes("\\")
+    !path.includes("\\") &&
+    path !== "/auth" &&
+    !path.startsWith("/auth?") &&
+    !path.startsWith("/auth/")
   ) {
     return path;
   }
 
   return "/exchange";
 }
-2
