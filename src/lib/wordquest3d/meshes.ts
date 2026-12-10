@@ -675,12 +675,22 @@ export function createLexiFox3D(
     const leg = new THREE.Group();
     // Longer, clearly separated upright legs: the silhouette must read as a
     // two-legged fox adventurer, never as a fox running on all fours.
-    leg.position.set(side * 0.235, 0, 0.075);
-    const thigh = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.078, 0.36, 12, 14)), trousersMat);
-    thigh.position.y = -0.15;
+    leg.position.set(side * 0.26, 0, 0.105);
+    // Separate upper-leg, knee and lower-leg forms make the upright anatomy
+    // readable in motion instead of one continuous animal-like hind limb.
+    const thigh = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.082, 0.22, 12, 14)), trousersMat);
+    thigh.position.set(0, -0.105, 0);
     thigh.castShadow = true;
-    const knee = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.068, 14, 12)), trousersMat);
-    knee.position.set(0, -0.29, 0.012);
+    const knee = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.073, 16, 14)), trousersMat);
+    knee.position.set(0, -0.285, 0.018);
+    knee.scale.set(1.02, 0.94, 0.92);
+    knee.castShadow = true;
+    const shin = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.064, 0.19, 10, 12)), trousersMat);
+    shin.position.set(0, -0.405, 0);
+    shin.castShadow = true;
+    const kneeSeam = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.069, 0.009, 6, 16)), leatherMat);
+    kneeSeam.position.set(0, -0.285, 0.012);
+    kneeSeam.rotation.x = Math.PI / 2;
     const bootCuff = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.092, 0.082, 0.075, 16)), leatherMat);
     bootCuff.position.y = -0.24;
     const bootShaft = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.078, 0.076, 0.25, 16)), leatherMat);
@@ -691,7 +701,7 @@ export function createLexiFox3D(
     const bootToe = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.082, 12, 10)), darkFurMat);
     bootToe.position.set(0, -0.505, 0.065);
     bootToe.scale.set(0.95, 0.62, 1.3);
-    leg.add(thigh, knee, bootCuff, bootShaft, bootSole, bootToe);
+    leg.add(thigh, knee, shin, kneeSeam, bootCuff, bootShaft, bootSole, bootToe);
     bodyPivot.add(leg);
     return leg;
   };
