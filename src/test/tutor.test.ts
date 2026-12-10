@@ -1149,7 +1149,34 @@ describe("Direct Google Gemini API Migration & Interactions Adapter", () => {
       ]);
       expect(elapsedMs).toBeGreaterThanOrEqual(45);
 
-      // 5) Non-retryable 403 does NOT retry or fall back
+      // 5) Wrapped cause: ApiError(503) also retries 2x and falls back to gemini-3.5-flash-lite
+      attemptsByModel.length = 0;
+      const wrappedCauseClient: GeminiClientLike = {
+        interactions: {
+          create: (async (params: { model?: string }) => {
+            const m = String(params.model ?? "");
+            attemptsByModel.push(m);
+            if (m === "gemini-4-hydrogen") {
+              throw new Error("fetch failed", {
+                cause: new ApiError({ message: "503 UNAVAILABLE", status: 503 }),
+              });
+            }
+            return { output_text: '{"ok":true}' };
+          }) as unknown as GeminiClientLike["interactions"]["create"],
+        } as GeminiClientLike["interactions"],
+        models: {} as GeminiClientLike["models"],
+      };
+      setGeminiClientOverrideForTests(() => wrappedCauseClient);
+      const wrappedRes = await runText("inst", "hello", { retryBaseDelayMs: 0 });
+      expect(wrappedRes).toEqual({ text: '{"ok":true}', error: null });
+      expect(attemptsByModel).toEqual([
+        "gemini-4-hydrogen",
+        "gemini-4-hydrogen",
+        "gemini-4-hydrogen",
+        "gemini-3.5-flash-lite",
+      ]);
+
+      // 6) Non-retryable 403 does NOT retry or fall back
       attemptsByModel.length = 0;
       const authFailClient: GeminiClientLike = {
         interactions: {

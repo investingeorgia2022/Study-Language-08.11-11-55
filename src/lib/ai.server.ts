@@ -237,7 +237,7 @@ function extractHttpStatus(e: unknown): number | undefined {
   return undefined;
 }
 
-function is503ServiceUnavailable(e: unknown): boolean {
+function is503ServiceUnavailable(e: unknown, depth = 0): boolean {
   const status = extractHttpStatus(e);
   if (status === 503) return true;
   if (status !== undefined && status >= 400 && status < 500) return false;
@@ -245,7 +245,13 @@ function is503ServiceUnavailable(e: unknown): boolean {
   const code = typeof obj?.["code"] === "string" ? obj["code"] : "";
   const message =
     e instanceof Error ? e.message : typeof obj?.["message"] === "string" ? obj["message"] : "";
-  return code === "UNAVAILABLE" || /\b503\b|UNAVAILABLE|high demand/i.test(message);
+  if (code === "UNAVAILABLE" || /\b503\b|UNAVAILABLE|high demand/i.test(message)) {
+    return true;
+  }
+  if (depth < 2 && obj?.["cause"] !== undefined) {
+    return is503ServiceUnavailable(obj["cause"], depth + 1);
+  }
+  return false;
 }
 
 function isFallbackEligibleError(code: AiErrorCode, e: unknown): boolean {

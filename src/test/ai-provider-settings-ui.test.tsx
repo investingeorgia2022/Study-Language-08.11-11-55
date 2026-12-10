@@ -39,6 +39,9 @@ describe("AiProviderSettingsCard UI (English & RTL Hebrew)", () => {
     authState.ready = true;
     authState.user = { id: "admin-1", email: "admin@linguavision.app" };
     vi.restoreAllMocks();
+    if (!Element.prototype.scrollIntoView) {
+      Element.prototype.scrollIntoView = vi.fn();
+    }
   });
 
   it("renders non-admin forbidden state cleanly without leaking credentials", async () => {
@@ -295,5 +298,117 @@ describe("AiProviderSettingsCard UI (English & RTL Hebrew)", () => {
       "/api/ai-provider-settings/bootstrap-admin",
       expect.objectContaining({ method: "POST" }),
     );
+  });
+
+  it("displays separate Primary and Fallback diagnostics with operational badge and allows switching directly to gemini-3.5-flash-lite", async () => {
+    let savedGenerationModel = "gemini-4-hydrogen";
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/ai-provider-settings" && (!init?.method || init.method === "GET")) {
+        return Response.json({
+          ok: true,
+          settings: {
+            provider: "google_gemini",
+            scope: "global",
+            hasStoredKey: true,
+            hasEnvKey: false,
+            credentialSource: "encrypted_store",
+            maskedKey: "AIza••••9876",
+            keyUpdatedAt: "2026-12-10T00:00:00.000Z",
+            generationModel: savedGenerationModel,
+            generationFallbackModel: "gemini-3.5-flash-lite",
+            transcriptionModel: "gemini-3.5-transcribe",
+            persistence: { available: true, mode: "encrypted_store", missingConfig: [] },
+            lastTest: {
+              status: "connected",
+              testedAt: "2026-12-10T00:01:00.000Z",
+              message: "Operational via fallback.",
+              usedFallback: true,
+              generation: {
+                status: "provider_unavailable",
+                model: "gemini-4-hydrogen",
+                testedAt: "2026-12-10T00:01:00.000Z",
+                message: "503 UNAVAILABLE (high demand)",
+              },
+              generationFallback: {
+                status: "connected",
+                model: "gemini-3.5-flash-lite",
+                testedAt: "2026-12-10T00:01:00.000Z",
+                message: 'Generation model "gemini-3.5-flash-lite" responded to a live request.',
+              },
+              transcription: {
+                status: "connected",
+                model: "gemini-3.5-transcribe",
+                testedAt: "2026-12-10T00:01:00.000Z",
+                message: 'Transcription model "gemini-3.5-transcribe" accepted a live v1beta audio probe.',
+              },
+            },
+          },
+        });
+      }
+      if (url === "/api/ai-provider-settings" && init?.method === "PUT") {
+        const parsed = JSON.parse(String(init.body ?? "{}")) as { generationModel: string };
+        savedGenerationModel = parsed.generationModel;
+        return Response.json({
+          ok: true,
+          settings: {
+            provider: "google_gemini",
+            scope: "global",
+            hasStoredKey: true,
+            hasEnvKey: false,
+            credentialSource: "encrypted_store",
+            maskedKey: "AIza••••9876",
+            keyUpdatedAt: "2026-12-10T00:00:00.000Z",
+            generationModel: savedGenerationModel,
+            generationFallbackModel: "gemini-4-hydrogen",
+            transcriptionModel: "gemini-3.5-transcribe",
+            persistence: { available: true, mode: "encrypted_store", missingConfig: [] },
+            lastTest: {
+              status: null,
+              testedAt: null,
+              message: null,
+              usedFallback: false,
+              generation: null,
+              generationFallback: null,
+              transcription: null,
+            },
+          },
+        });
+      }
+      return Response.json({ ok: false }, { status: 404 });
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <LangProvider initial="en">
+        <AiProviderSettingsCard />
+      </LangProvider>,
+    );
+
+    expect(await screen.findByText("Primary generation model")).toBeInTheDocument();
+    expect(screen.getByText("Fallback generation model")).toBeInTheDocument();
+    expect(screen.getByText("Fallback active")).toBeInTheDocument();
+    expect(screen.getByText("Provider unavailable")).toBeInTheDocument();
+    expect(screen.getAllByText("Connected").length).toBeGreaterThanOrEqual(2);
+
+    // Select gemini-3.5-flash-lite from the pre-populated recommended options and save
+    const selects = screen.getAllByRole("combobox");
+    fireEvent.click(selects[0]!);
+    const liteOption = await screen.findByRole("option", { name: /gemini-3\.5-flash-lite/i });
+    fireEvent.click(liteOption);
+
+    const saveBtn = await screen.findByRole("button", { name: /save configuration/i });
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/ai-provider-settings",
+        expect.objectContaining({
+          method: "PUT",
+          body: expect.stringContaining('"generationModel":"gemini-3.5-flash-lite"'),
+        }),
+      );
+    });
   });
 });

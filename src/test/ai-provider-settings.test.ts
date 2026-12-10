@@ -821,7 +821,7 @@ describe("AI Provider Settings Security, Storage, Diagnostics & Integration", ()
     }
   });
 
-  it("retries 503 UNAVAILABLE up to 2 times and falls back to configurable fallback model in diagnostics without altering transcription model", async () => {
+  it("retries 503 UNAVAILABLE up to 2 times, separates Primary vs Fallback diagnostics, persists reload state, and marks service operational when fallback works", async () => {
     const { adapter } = createInMemoryEncryptedStore({
       encryptedApiKey: encryptApiKey("AIzaDiagnosticRetryKey_1234567", TEST_ENC_SECRET),
       keyHint: "AIza••••4567",
@@ -864,29 +864,45 @@ describe("AI Provider Settings Security, Storage, Diagnostics & Integration", ()
       },
     });
 
+    const deps: AiSettingsServerDeps = {
+      store: adapter,
+      encryptionSecret: TEST_ENC_SECRET,
+      verifyUser: makeVerifier("admin"),
+      createGeminiClient: retryClient,
+      fallbackModel: "gemini-3.5-flash-lite",
+      retryBaseDelayMs: 0,
+    };
+
     const res = await handleAiProviderTestPost(
       new Request("http://localhost:3000/api/ai-provider-settings/test", {
         method: "POST",
         headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, "Content-Type": "application/json" },
         body: JSON.stringify({ scope: "all" }),
       }),
-      {
-        store: adapter,
-        encryptionSecret: TEST_ENC_SECRET,
-        verifyUser: makeVerifier("admin"),
-        createGeminiClient: retryClient,
-        fallbackModel: "gemini-3.5-flash-lite",
-        retryBaseDelayMs: 0,
-      },
+      deps,
     );
 
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       ok: boolean;
-      settings: { generationFallbackModel?: string; transcriptionModel: string };
+      settings: {
+        generationModel: string;
+        generationFallbackModel?: string;
+        transcriptionModel: string;
+        lastTest: {
+          status: string | null;
+          usedFallback?: boolean;
+          generation: { status: string; model: string } | null;
+          generationFallback?: { status: string; model: string } | null;
+          transcription: { status: string; model: string } | null;
+        };
+      };
       test: {
+        ok: boolean;
         overallStatus: string;
+        usedFallback?: boolean;
         generation: { status: string; model: string };
+        generationFallback?: { status: string; model: string };
         transcription: { status: string; model: string };
       };
     };
@@ -899,13 +915,199 @@ describe("AI Provider Settings Security, Storage, Diagnostics & Integration", ()
     ]);
     expect(probedTransModels).toEqual(["gemini-3.5-transcribe"]);
     expect(body.ok).toBe(true);
+    expect(body.test.ok).toBe(true);
     expect(body.test.overallStatus).toBe("connected");
-    expect(body.test.generation.status).toBe("connected");
-    expect(body.test.generation.model).toBe("gemini-3.5-flash-lite");
+    expect(body.test.usedFallback).toBe(true);
+    expect(body.test.generation.status).toBe("provider_unavailable");
+    expect(body.test.generation.model).toBe("gemini-4-hydrogen");
+    expect(body.test.generationFallback?.status).toBe("connected");
+    expect(body.test.generationFallback?.model).toBe("gemini-3.5-flash-lite");
     expect(body.test.transcription.status).toBe("connected");
     expect(body.test.transcription.model).toBe("gemini-3.5-transcribe");
     expect(body.settings.transcriptionModel).toBe("gemini-3.5-transcribe");
     expect(DEFAULT_GENERATION_MODEL).toBe("gemini-3.5-flash-lite");
     expect(DEFAULT_TRANSCRIPTION_MODEL).toBe("gemini-3.5-transcribe");
+
+    // Reloading settings preserves separated primary & fallback diagnostics
+    const reloadRes = await handleAiProviderSettingsGet(
+      new Request("http://localhost:3000/api/ai-provider-settings", {
+        headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
+      }),
+      deps,
+    );
+    expect(reloadRes.status).toBe(200);
+    const reloaded = (await reloadRes.json()) as {
+      settings: {
+        generationModel: string;
+        lastTest: {
+          status: string | null;
+          usedFallback?: boolean;
+          generation: { status: string; model: string } | null;
+          generationFallback?: { status: string; model: string } | null;
+        };
+      };
+    };
+    expect(reloaded.settings.lastTest.status).toBe("connected");
+    expect(reloaded.settings.lastTest.usedFallback).toBe(true);
+    expect(reloaded.settings.lastTest.generation?.model).toBe("gemini-4-hydrogen");
+    expect(reloaded.settings.lastTest.generation?.status).toBe("provider_unavailable");
+    expect(reloaded.settings.lastTest.generationFallback?.model).toBe("gemini-3.5-flash-lite");
+    expect(reloaded.settings.lastTest.generationFallback?.status).toBe("connected");
+  });
+
+  it("saves admin generationModel switch from gemini-4-hydrogen to gemini-3.5-flash-lite even during transient 503 and persists across reloads", async () => {
+    const { adapter, getRawRecord } = createInMemoryEncryptedStore({
+      encryptedApiKey: encryptApiKey("AIzaSaveSwitchKey_1234567890", TEST_ENC_SECRET),
+      keyHint: "AIza••••7890",
+      keyUpdatedAt: "2026-12-10T00:00:00.000Z",
+      generationModel: "gemini-4-hydrogen",
+      transcriptionModel: DEFAULT_TRANSCRIPTION_MODEL,
+      lastTestStatus: "provider_unavailable",
+      lastTestAt: "2026-12-10T00:00:00.000Z",
+      lastTestMessage: "503 UNAVAILABLE",
+      lastGenerationTest: {
+        status: "provider_unavailable",
+        model: "gemini-4-hydrogen",
+        testedAt: "2026-12-10T00:00:00.000Z",
+        message: "503 UNAVAILABLE",
+      },
+      lastTranscriptionTest: null,
+      updatedBy: "admin-1",
+      updatedAt: "2026-12-10T00:00:00.000Z",
+    });
+    setAiProviderStoreOverrideForTests(adapter);
+
+    const prevEnc = process.env["AI_SETTINGS_ENCRYPTION_KEY"];
+    process.env["AI_SETTINGS_ENCRYPTION_KEY"] = TEST_ENC_SECRET;
+
+    try {
+      const transient503Client = (_key: string, _apiVersion: "v1" | "v1beta"): GeminiProbeClient => ({
+        models: {
+          list: async () => {
+            throw new ApiError({ message: "503 UNAVAILABLE (high demand)", status: 503 });
+          },
+          generateContent: async () => {
+            throw new ApiError({ message: "503 UNAVAILABLE (high demand)", status: 503 });
+          },
+        },
+        interactions: {
+          create: async () => ({ output_text: "" }),
+        },
+      });
+
+      const deps: AiSettingsServerDeps = {
+        store: adapter,
+        encryptionSecret: TEST_ENC_SECRET,
+        verifyUser: makeVerifier("admin"),
+        createGeminiClient: transient503Client,
+        retryBaseDelayMs: 0,
+      };
+
+      const saveRes = await handleAiProviderSettingsSave(
+        new Request("http://localhost:3000/api/ai-provider-settings", {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            generationModel: "gemini-3.5-flash-lite",
+            transcriptionModel: "gemini-3.5-transcribe",
+          }),
+        }),
+        deps,
+      );
+      expect(saveRes.status).toBe(200);
+      const saveBody = (await saveRes.json()) as {
+        ok: boolean;
+        settings: { generationModel: string; lastTest: { status: string | null } };
+      };
+      expect(saveBody.ok).toBe(true);
+      expect(saveBody.settings.generationModel).toBe("gemini-3.5-flash-lite");
+      expect(saveBody.settings.lastTest.status).toBeNull();
+      expect(getRawRecord()?.generationModel).toBe("gemini-3.5-flash-lite");
+
+      const reloadRes = await handleAiProviderSettingsGet(
+        new Request("http://localhost:3000/api/ai-provider-settings", {
+          headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
+        }),
+        deps,
+      );
+      expect(reloadRes.status).toBe(200);
+      const reloadBody = (await reloadRes.json()) as {
+        settings: { generationModel: string; transcriptionModel: string };
+      };
+      expect(reloadBody.settings.generationModel).toBe("gemini-3.5-flash-lite");
+      expect(reloadBody.settings.transcriptionModel).toBe("gemini-3.5-transcribe");
+
+      const runtime = await resolveRuntimeGeminiConfig();
+      expect(runtime.ok).toBe(true);
+      if (runtime.ok) {
+        expect(runtime.generationModel).toBe("gemini-3.5-flash-lite");
+      }
+    } finally {
+      if (prevEnc === undefined) delete process.env["AI_SETTINGS_ENCRYPTION_KEY"];
+      else process.env["AI_SETTINGS_ENCRYPTION_KEY"] = prevEnc;
+    }
+  });
+
+  it("reports provider_unavailable honestly when BOTH primary and fallback generation models fail with 503", async () => {
+    const { adapter } = createInMemoryEncryptedStore({
+      encryptedApiKey: encryptApiKey("AIzaDoubleFailureKey_1234567", TEST_ENC_SECRET),
+      keyHint: "AIza••••4567",
+      keyUpdatedAt: "2026-12-10T00:00:00.000Z",
+      generationModel: "gemini-4-hydrogen",
+      transcriptionModel: DEFAULT_TRANSCRIPTION_MODEL,
+      lastTestStatus: null,
+      lastTestAt: null,
+      lastTestMessage: null,
+      lastGenerationTest: null,
+      lastTranscriptionTest: null,
+      updatedBy: "admin-1",
+      updatedAt: "2026-12-10T00:00:00.000Z",
+    });
+
+    const failingClient = (_key: string, _apiVersion: "v1" | "v1beta"): GeminiProbeClient => ({
+      models: {
+        list: async () => ({
+          page: [{ name: "models/gemini-4-hydrogen", supportedActions: ["generateContent"] }],
+        }),
+        generateContent: async () => {
+          throw new ApiError({ message: "UNAVAILABLE: high demand", status: 503 });
+        },
+      },
+      interactions: {
+        create: async () => ({ output_text: "" }),
+      },
+    });
+
+    const res = await handleAiProviderTestPost(
+      new Request("http://localhost:3000/api/ai-provider-settings/test", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: "all" }),
+      }),
+      {
+        store: adapter,
+        encryptionSecret: TEST_ENC_SECRET,
+        verifyUser: makeVerifier("admin"),
+        createGeminiClient: failingClient,
+        fallbackModel: "gemini-3.5-flash-lite",
+        retryBaseDelayMs: 0,
+      },
+    );
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      ok: boolean;
+      test: {
+        overallStatus: string;
+        usedFallback?: boolean;
+        generation: { status: string; model: string };
+        generationFallback?: { status: string; model: string };
+      };
+    };
+    expect(body.ok).toBe(false);
+    expect(body.test.overallStatus).toBe("provider_unavailable");
+    expect(body.test.usedFallback).toBeUndefined();
+    expect(body.test.generation.status).toBe("provider_unavailable");
+    expect(body.test.generationFallback?.status).toBe("provider_unavailable");
   });
 });

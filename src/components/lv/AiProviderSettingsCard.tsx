@@ -47,6 +47,7 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   DEFAULT_GENERATION_MODEL,
   DEFAULT_TRANSCRIPTION_MODEL,
+  RECOMMENDED_GENERATION_MODELS,
   type AccessibleGeminiModel,
   type AiConnectionTestResult,
   type AiDiagnosticStatus,
@@ -450,6 +451,10 @@ export function AiProviderSettingsCard() {
 
   const genOptions = (accessibleModels ?? []).filter((m) => m.supportsGeneration);
   const transOptions = (accessibleModels ?? []).filter((m) => m.supportsTranscription);
+  const liveGenIds = new Set(genOptions.map((m) => m.id));
+  const extraGenOptions = [generationModel, ...RECOMMENDED_GENERATION_MODELS].filter(
+    (id, index, arr) => arr.indexOf(id) === index && !liveGenIds.has(id),
+  );
   const genVerified = genOptions.some((m) => m.id === generationModel);
   const transVerified = transOptions.some((m) => m.id === transcriptionModel);
 
@@ -457,6 +462,8 @@ export function AiProviderSettingsCard() {
   const effectiveTestedAt = liveTest?.testedAt ?? settings?.lastTest.testedAt ?? null;
   const effectiveMessage = liveTest?.message ?? settings?.lastTest.message ?? null;
   const effectiveGenProbe = liveTest?.generation ?? settings?.lastTest.generation ?? null;
+  const effectiveFallbackProbe = liveTest?.generationFallback ?? settings?.lastTest.generationFallback ?? null;
+  const effectiveUsedFallback = Boolean(liveTest?.usedFallback ?? settings?.lastTest.usedFallback);
   const effectiveTransProbe = liveTest?.transcription ?? settings?.lastTest.transcription ?? null;
   const effectiveAuthProbe = liveTest?.auth ?? null;
 
@@ -487,6 +494,14 @@ export function AiProviderSettingsCard() {
               status={effectiveStatus}
               label={effectiveStatus ? t(STATUS_LABEL[effectiveStatus]) : t("შემოწმებული არ არის")}
             />
+            {effectiveUsedFallback && effectiveStatus === "connected" && (
+              <Badge
+                variant="outline"
+                className="rounded-full border-warning/40 bg-warning/15 px-3 py-1 text-xs font-medium text-warning"
+              >
+                {t("Fallback აქტიურია")}
+              </Badge>
+            )}
           </div>
         )}
       </div>
@@ -785,11 +800,11 @@ export function AiProviderSettingsCard() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {!genVerified && (
-                      <SelectItem value={generationModel} dir="ltr">
-                        {generationModel} ({t("შეუმოწმებელი")})
+                    {extraGenOptions.map((id) => (
+                      <SelectItem key={id} value={id} dir="ltr">
+                        {id} ({t("შეუმოწმებელი")})
                       </SelectItem>
-                    )}
+                    ))}
                     {genOptions.map((m) => (
                       <SelectItem key={m.id} value={m.id} dir="ltr">
                         {m.id}
@@ -894,7 +909,7 @@ export function AiProviderSettingsCard() {
           </div>
 
           {/* Diagnostic Breakdown */}
-          {(effectiveStatus || effectiveAuthProbe || effectiveGenProbe || effectiveTransProbe) && (
+          {(effectiveStatus || effectiveAuthProbe || effectiveGenProbe || effectiveFallbackProbe || effectiveTransProbe) && (
             <div className="space-y-3 rounded-2xl border border-border bg-background/60 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -909,7 +924,12 @@ export function AiProviderSettingsCard() {
                 <p className="text-sm text-foreground">{effectiveMessage}</p>
               )}
 
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div
+                className={cn(
+                  "grid gap-3 sm:grid-cols-2",
+                  effectiveFallbackProbe ? "lg:grid-cols-4" : "lg:grid-cols-3",
+                )}
+              >
                 {effectiveAuthProbe && (
                   <div className="rounded-xl border border-border bg-card p-3 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
@@ -927,7 +947,7 @@ export function AiProviderSettingsCard() {
                 {effectiveGenProbe && (
                   <div className="rounded-xl border border-border bg-card p-3 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-muted-foreground">{t("გენერაციის მოდელი")}</span>
+                      <span className="text-xs font-medium text-muted-foreground">{t("ძირითადი გენერაციის მოდელი (Primary)")}</span>
                       <StatusBadge
                         status={effectiveGenProbe.status}
                         label={t(STATUS_LABEL[effectiveGenProbe.status])}
@@ -936,6 +956,21 @@ export function AiProviderSettingsCard() {
                     <p dir="ltr" className="text-xs font-mono text-foreground">{effectiveGenProbe.model}</p>
                     <p className="text-xs text-muted-foreground">{effectiveGenProbe.message}</p>
                     <p className="text-[11px] text-subtle">{formatTs(effectiveGenProbe.testedAt)}</p>
+                  </div>
+                )}
+
+                {effectiveFallbackProbe && (
+                  <div className="rounded-xl border border-border bg-card p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-muted-foreground">{t("სათადარიგო გენერაციის მოდელი (Fallback)")}</span>
+                      <StatusBadge
+                        status={effectiveFallbackProbe.status}
+                        label={t(STATUS_LABEL[effectiveFallbackProbe.status])}
+                      />
+                    </div>
+                    <p dir="ltr" className="text-xs font-mono text-foreground">{effectiveFallbackProbe.model}</p>
+                    <p className="text-xs text-muted-foreground">{effectiveFallbackProbe.message}</p>
+                    <p className="text-[11px] text-subtle">{formatTs(effectiveFallbackProbe.testedAt)}</p>
                   </div>
                 )}
 

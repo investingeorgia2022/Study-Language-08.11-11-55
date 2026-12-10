@@ -5,6 +5,10 @@ import { z } from "zod";
 export const DEFAULT_GENERATION_MODEL = "gemini-3.5-flash-lite";
 export const DEFAULT_GENERATION_FALLBACK_MODEL = "gemini-4-hydrogen";
 export const DEFAULT_TRANSCRIPTION_MODEL = "gemini-3.5-transcribe";
+export const RECOMMENDED_GENERATION_MODELS = [
+  DEFAULT_GENERATION_MODEL,
+  DEFAULT_GENERATION_FALLBACK_MODEL,
+] as const;
 
 export function resolveGenerationFallbackModel(
   primaryModel: string,
@@ -56,6 +60,8 @@ export type AiConnectionTestResult = {
   message: string;
   auth: AiAuthProbeResult;
   generation?: AiModelProbeResult;
+  generationFallback?: AiModelProbeResult;
+  usedFallback?: boolean;
   transcription?: AiModelProbeResult;
 };
 
@@ -92,6 +98,8 @@ export type AiProviderSettingsView = {
     testedAt: string | null;
     message: string | null;
     generation: AiModelProbeResult | null;
+    generationFallback?: AiModelProbeResult | null;
+    usedFallback?: boolean;
     transcription: AiModelProbeResult | null;
   };
 };
