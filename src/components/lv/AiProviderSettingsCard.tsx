@@ -802,8 +802,16 @@ export function AiProviderSettingsCard() {
                     ? genVerified
                       ? t("დადასტურებულია გასაღების მოდელების სიაში.")
                       : t("მოდელი ვერ მოიძებნა მიმდინარე გასაღების სიაში — გადაამოწმეთ ტესტით.")
-                    : t("ნაგულისხმევი: gemini-4-hydrogen. დააჭირეთ განახლებას ხელმისაწვდომი მოდელების სანახავად.")}
+                    : t("ნაგულისხმევი: gemini-3.5-flash-lite. დააჭირეთ განახლებას ხელმისაწვდომი მოდელების სანახავად.")}
                 </p>
+                {settings.generationFallbackModel && (
+                  <p className="text-[11px] text-muted-foreground">
+                    {t("სათადარიგო (Fallback) მოდელი:")}{" "}
+                    <code dir="ltr" className="rounded bg-background/70 px-1 py-0.5 font-mono text-[11px]">
+                      {settings.generationFallbackModel}
+                    </code>
+                  </p>
+                )}
               </div>
 
               <div className="space-y-2">

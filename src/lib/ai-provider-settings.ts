@@ -2,8 +2,24 @@
 // Contains zero server secrets, zero @google/genai imports, and zero hardcoded model availability claims.
 import { z } from "zod";
 
-export const DEFAULT_GENERATION_MODEL = "gemini-4-hydrogen";
+export const DEFAULT_GENERATION_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_GENERATION_FALLBACK_MODEL = "gemini-4-hydrogen";
 export const DEFAULT_TRANSCRIPTION_MODEL = "gemini-3.5-transcribe";
+
+export function resolveGenerationFallbackModel(
+  primaryModel: string,
+  configuredFallback?: string | null,
+): string {
+  const cleanPrimary = primaryModel.replace(/^models\//, "").trim();
+  const explicit = configuredFallback?.replace(/^models\//, "").trim();
+  if (explicit && explicit !== cleanPrimary) {
+    return explicit;
+  }
+  if (cleanPrimary !== DEFAULT_GENERATION_MODEL) {
+    return DEFAULT_GENERATION_MODEL;
+  }
+  return DEFAULT_GENERATION_FALLBACK_MODEL;
+}
 
 export const AI_DIAGNOSTIC_STATUSES = [
   "connected",
@@ -68,6 +84,7 @@ export type AiProviderSettingsView = {
   maskedKey: string | null;
   keyUpdatedAt: string | null;
   generationModel: string;
+  generationFallbackModel?: string;
   transcriptionModel: string;
   persistence: AiPersistenceStatus;
   lastTest: {

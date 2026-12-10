@@ -1408,6 +1408,8 @@ export const EN: Record<string, string> = {
   "დადასტურებულია გასაღების მოდელების სიაში.": "Verified in this key's accessible models list.",
   "მოდელი ვერ მოიძებნა მიმდინარე გასაღების სიაში — გადაამოწმეთ ტესტით.": "Model not found in this key's listed models — verify with a model test.",
   "ნაგულისხმევი: gemini-4-hydrogen. დააჭირეთ განახლებას ხელმისაწვდომი მოდელების სანახავად.": "Default: gemini-4-hydrogen. Refresh models to load accessible options.",
+  "ნაგულისხმევი: gemini-3.5-flash-lite. დააჭირეთ განახლებას ხელმისაწვდომი მოდელების სანახავად.": "Default: gemini-3.5-flash-lite. Refresh models to load accessible options.",
+  "სათადარიგო (Fallback) მოდელი:": "Fallback model:",
   "ტრანსკრიფციის მოდელი": "Transcription model",
   "ნაგულისხმევი: gemini-3.5-transcribe. Azure აკუსტიკური შეფასება რჩება დამოუკიდებელ სერვისად.": "Default: gemini-3.5-transcribe. Azure acoustic pronunciation remains a separate service.",
   "კონფიგურაციის შენახვა": "Save Configuration",

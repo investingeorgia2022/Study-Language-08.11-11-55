@@ -237,6 +237,7 @@ describe("AI Provider Settings Security, Storage, Diagnostics & Integration", ()
       models: {
         list: async () => ({
           page: [
+            { name: "models/gemini-3.5-flash-lite", supportedActions: ["generateContent"] },
             { name: "models/gemini-4-hydrogen", supportedActions: ["generateContent"] },
             { name: "models/gemini-3.5-transcribe", supportedActions: ["generateContent"] },
           ],
@@ -357,7 +358,10 @@ describe("AI Provider Settings Security, Storage, Diagnostics & Integration", ()
     const partialModelClient = (_key: string, apiVersion: "v1" | "v1beta"): GeminiProbeClient => ({
       models: {
         list: async () => ({
-          page: [{ name: "models/gemini-4-hydrogen", supportedActions: ["generateContent"] }],
+          page: [
+            { name: "models/gemini-3.5-flash-lite", supportedActions: ["generateContent"] },
+            { name: "models/gemini-4-hydrogen", supportedActions: ["generateContent"] },
+          ],
         }),
         generateContent: async () => ({ text: "OK" }),
       },
@@ -419,7 +423,7 @@ describe("AI Provider Settings Security, Storage, Diagnostics & Integration", ()
     expect(modelsRes.status).toBe(200);
     const modelsJson = (await modelsRes.json()) as { ok: boolean; models: { id: string }[] };
     expect(modelsJson.ok).toBe(true);
-    expect(modelsJson.models.map((m) => m.id)).toEqual(["gemini-4-hydrogen"]);
+    expect(modelsJson.models.map((m) => m.id)).toEqual(["gemini-3.5-flash-lite", "gemini-4-hydrogen"]);
   });
 
   it("propagates replaced encrypted key and models to Tutor streaming and audio transcription without editing code or env", async () => {
@@ -567,6 +571,7 @@ describe("AI Provider Settings Security, Storage, Diagnostics & Integration", ()
           models: {
             list: async () => ({
               page: [
+                { name: "models/gemini-3.5-flash-lite", supportedActions: ["generateContent"] },
                 { name: "models/gemini-4-hydrogen", supportedActions: ["generateContent"] },
                 { name: "models/gemini-3.5-transcribe", supportedActions: ["generateContent"] },
               ],
@@ -814,5 +819,93 @@ describe("AI Provider Settings Security, Storage, Diagnostics & Integration", ()
       if (prevAdminIds === undefined) delete process.env["AI_ADMIN_USER_IDS"];
       else process.env["AI_ADMIN_USER_IDS"] = prevAdminIds;
     }
+  });
+
+  it("retries 503 UNAVAILABLE up to 2 times and falls back to configurable fallback model in diagnostics without altering transcription model", async () => {
+    const { adapter } = createInMemoryEncryptedStore({
+      encryptedApiKey: encryptApiKey("AIzaDiagnosticRetryKey_1234567", TEST_ENC_SECRET),
+      keyHint: "AIza••••4567",
+      keyUpdatedAt: "2026-12-10T00:00:00.000Z",
+      generationModel: "gemini-4-hydrogen",
+      transcriptionModel: DEFAULT_TRANSCRIPTION_MODEL,
+      lastTestStatus: null,
+      lastTestAt: null,
+      lastTestMessage: null,
+      lastGenerationTest: null,
+      lastTranscriptionTest: null,
+      updatedBy: "admin-1",
+      updatedAt: "2026-12-10T00:00:00.000Z",
+    });
+
+    const probedGenModels: string[] = [];
+    const probedTransModels: string[] = [];
+
+    const retryClient = (_key: string, _apiVersion: "v1" | "v1beta"): GeminiProbeClient => ({
+      models: {
+        list: async () => ({
+          page: [
+            { name: "models/gemini-3.5-flash-lite", supportedActions: ["generateContent"] },
+            { name: "models/gemini-4-hydrogen", supportedActions: ["generateContent"] },
+          ],
+        }),
+        generateContent: async ({ model }) => {
+          probedGenModels.push(model);
+          if (model === "gemini-4-hydrogen") {
+            throw new ApiError({ message: "UNAVAILABLE: high demand", status: 503 });
+          }
+          return { text: "OK" };
+        },
+      },
+      interactions: {
+        create: async (params) => {
+          probedTransModels.push(String(params["model"] ?? ""));
+          return { output_text: "" };
+        },
+      },
+    });
+
+    const res = await handleAiProviderTestPost(
+      new Request("http://localhost:3000/api/ai-provider-settings/test", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: "all" }),
+      }),
+      {
+        store: adapter,
+        encryptionSecret: TEST_ENC_SECRET,
+        verifyUser: makeVerifier("admin"),
+        createGeminiClient: retryClient,
+        fallbackModel: "gemini-3.5-flash-lite",
+        retryBaseDelayMs: 0,
+      },
+    );
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      ok: boolean;
+      settings: { generationFallbackModel?: string; transcriptionModel: string };
+      test: {
+        overallStatus: string;
+        generation: { status: string; model: string };
+        transcription: { status: string; model: string };
+      };
+    };
+
+    expect(probedGenModels).toEqual([
+      "gemini-4-hydrogen",
+      "gemini-4-hydrogen",
+      "gemini-4-hydrogen",
+      "gemini-3.5-flash-lite",
+    ]);
+    expect(probedTransModels).toEqual(["gemini-3.5-transcribe"]);
+    expect(body.ok).toBe(true);
+    expect(body.test.overallStatus).toBe("connected");
+    expect(body.test.generation.status).toBe("connected");
+    expect(body.test.generation.model).toBe("gemini-3.5-flash-lite");
+    expect(body.test.transcription.status).toBe("connected");
+    expect(body.test.transcription.model).toBe("gemini-3.5-transcribe");
+    expect(body.settings.transcriptionModel).toBe("gemini-3.5-transcribe");
+    expect(DEFAULT_GENERATION_MODEL).toBe("gemini-3.5-flash-lite");
+    expect(DEFAULT_TRANSCRIPTION_MODEL).toBe("gemini-3.5-transcribe");
   });
 });

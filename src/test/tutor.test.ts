@@ -733,14 +733,18 @@ import { ApiError } from "@google/genai";
 import { afterEach } from "vitest";
 import {
   classifyAiError,
+  getGeminiFallbackModel,
   getGeminiModel,
+  getGeminiTranscribeModel,
   runGemini,
   runStructured,
+  runText,
   setGeminiClientOverrideForTests,
   streamStructuredDeltas,
   transcribeAudioAi,
   type GeminiClientLike,
 } from "@/lib/ai.server";
+import { invalidateRuntimeGeminiConfigCache } from "@/lib/ai-provider-settings.server";
 import { transcribeClip } from "@/lib/learning.server";
 import { transcribeAudioSourceAi } from "@/lib/life-lesson.server";
 import { runTutorSummary } from "@/lib/tutor.server";
@@ -748,17 +752,33 @@ import { runTutorSummary } from "@/lib/tutor.server";
 describe("Direct Google Gemini API Migration & Interactions Adapter", () => {
   afterEach(() => {
     setGeminiClientOverrideForTests(null);
+    invalidateRuntimeGeminiConfigCache();
     resetTutorQuotaForTests();
   });
 
-  it("reads GEMINI_MODEL from server config and never imports @google/genai or GEMINI_API_KEY in browser code", () => {
+  it("reads GEMINI_MODEL and GEMINI_FALLBACK_MODEL from server config and never imports @google/genai or GEMINI_API_KEY in browser code", () => {
     const prevModel = process.env["GEMINI_MODEL"];
+    const prevFallback = process.env["GEMINI_FALLBACK_MODEL"];
+    const prevTranscribe = process.env["GEMINI_TRANSCRIBE_MODEL"];
     delete process.env["GEMINI_MODEL"];
+    delete process.env["GEMINI_FALLBACK_MODEL"];
+    delete process.env["GEMINI_TRANSCRIBE_MODEL"];
+    expect(getGeminiModel()).toBe("gemini-3.5-flash-lite");
+    expect(getGeminiFallbackModel("gemini-4-hydrogen")).toBe("gemini-3.5-flash-lite");
+    expect(getGeminiFallbackModel("gemini-3.5-flash-lite")).toBe("gemini-4-hydrogen");
+    expect(getGeminiTranscribeModel()).toBe("gemini-3.5-transcribe");
+
+    process.env["GEMINI_MODEL"] = "gemini-4-hydrogen";
+    process.env["GEMINI_FALLBACK_MODEL"] = "gemini-3.5-flash";
     expect(getGeminiModel()).toBe("gemini-4-hydrogen");
-    process.env["GEMINI_MODEL"] = "gemini-2.5-pro";
-    expect(getGeminiModel()).toBe("gemini-2.5-pro");
+    expect(getGeminiFallbackModel()).toBe("gemini-3.5-flash");
+
     if (prevModel === undefined) delete process.env["GEMINI_MODEL"];
     else process.env["GEMINI_MODEL"] = prevModel;
+    if (prevFallback === undefined) delete process.env["GEMINI_FALLBACK_MODEL"];
+    else process.env["GEMINI_FALLBACK_MODEL"] = prevFallback;
+    if (prevTranscribe === undefined) delete process.env["GEMINI_TRANSCRIBE_MODEL"];
+    else process.env["GEMINI_TRANSCRIBE_MODEL"] = prevTranscribe;
 
     // Ensure browser routes/components do not reference @google/genai or GEMINI_API_KEY
     const teacherSrc = readFileSync(resolve(process.cwd(), "src/routes/teacher.tsx"), "utf8");
@@ -767,6 +787,7 @@ describe("Direct Google Gemini API Migration & Interactions Adapter", () => {
     expect(teacherSrc).not.toContain("GEMINI_API_KEY");
     expect(envExample).toContain("GEMINI_API_KEY=");
     expect(envExample).toContain("GEMINI_MODEL=");
+    expect(envExample).toContain("GEMINI_FALLBACK_MODEL=");
     expect(envExample).not.toContain("LOVABLE_API_KEY");
   });
 
@@ -1016,6 +1037,138 @@ describe("Direct Google Gemini API Migration & Interactions Adapter", () => {
       expect(noKeyAudio).toEqual({ transcript: "", error: "unconfigured" });
     } finally {
       if (prevKey !== undefined) process.env["GEMINI_API_KEY"] = prevKey;
+    }
+  });
+
+  it("retries 503 errors up to 2 times with exponential backoff and falls back to configurable fallback model across generation modes", async () => {
+    const prevModel = process.env["GEMINI_MODEL"];
+    const prevFallback = process.env["GEMINI_FALLBACK_MODEL"];
+    process.env["GEMINI_MODEL"] = "gemini-4-hydrogen";
+    process.env["GEMINI_FALLBACK_MODEL"] = "gemini-3.5-flash-lite";
+
+    try {
+      // 1) Primary model fails 3 times with 503 (1 initial + 2 retries), then falls back to gemini-3.5-flash-lite
+      const attemptsByModel: string[] = [];
+      const fallbackClient: GeminiClientLike = {
+        interactions: {
+          create: (async (params: { model?: string; stream?: boolean }) => {
+            const m = String(params.model ?? "");
+            attemptsByModel.push(m);
+            if (m === "gemini-4-hydrogen") {
+              throw new ApiError({ message: "503 UNAVAILABLE (high demand)", status: 503 });
+            }
+            if (params.stream) {
+              async function* sse() {
+                yield { event_type: "step.delta", delta: { type: "text", text: '{"ok":true}' } };
+                yield { event_type: "interaction.completed", interaction: { output_text: '{"ok":true}' } };
+              }
+              return sse();
+            }
+            return { output_text: JSON.stringify({ ok: true }) };
+          }) as unknown as GeminiClientLike["interactions"]["create"],
+        } as GeminiClientLike["interactions"],
+        models: {
+          generateContent: (async (params: { model?: string }) => {
+            const m = String(params.model ?? "");
+            attemptsByModel.push(m);
+            if (m === "gemini-4-hydrogen") {
+              throw new ApiError({ message: "503 UNAVAILABLE (high demand)", status: 503 });
+            }
+            return { text: '{"ok":true}' };
+          }) as unknown as GeminiClientLike["models"]["generateContent"],
+        } as GeminiClientLike["models"],
+      };
+      setGeminiClientOverrideForTests(() => fallbackClient);
+
+      const textRes = await runText("inst", "hello", { retryBaseDelayMs: 0 });
+      expect(textRes).toEqual({ text: '{"ok":true}', error: null });
+      expect(attemptsByModel).toEqual([
+        "gemini-4-hydrogen",
+        "gemini-4-hydrogen",
+        "gemini-4-hydrogen",
+        "gemini-3.5-flash-lite",
+      ]);
+
+      // 2) JSON mode via models.generateContent also retries 2x then falls back
+      attemptsByModel.length = 0;
+      const jsonRes = await runGemini([{ role: "user", content: "hi" }], true, { retryBaseDelayMs: 0 });
+      expect(jsonRes).toEqual({ text: '{"ok":true}', error: null });
+      expect(attemptsByModel).toEqual([
+        "gemini-4-hydrogen",
+        "gemini-4-hydrogen",
+        "gemini-4-hydrogen",
+        "gemini-3.5-flash-lite",
+      ]);
+
+      // 3) Pre-yield SSE stream error (UNAVAILABLE) also retries 2x and falls back cleanly
+      attemptsByModel.length = 0;
+      const streamClient: GeminiClientLike = {
+        interactions: {
+          create: (async (params: { model?: string }) => {
+            const m = String(params.model ?? "");
+            attemptsByModel.push(m);
+            async function* sse() {
+              if (m === "gemini-4-hydrogen") {
+                yield { event_type: "error", error: { code: "UNAVAILABLE", message: "high demand" } };
+                return;
+              }
+              yield { event_type: "step.delta", delta: { type: "text", text: '{"ok":true}' } };
+            }
+            return sse();
+          }) as unknown as GeminiClientLike["interactions"]["create"],
+        } as GeminiClientLike["interactions"],
+        models: {} as GeminiClientLike["models"],
+      };
+      setGeminiClientOverrideForTests(() => streamClient);
+      const streamChunks: string[] = [];
+      for await (const chunk of streamStructuredDeltas("t", { type: "object" }, "sys", "hi", {
+        retryBaseDelayMs: 0,
+      })) {
+        streamChunks.push(chunk);
+      }
+      expect(streamChunks.join("")).toBe('{"ok":true}');
+      expect(attemptsByModel).toEqual([
+        "gemini-4-hydrogen",
+        "gemini-4-hydrogen",
+        "gemini-4-hydrogen",
+        "gemini-3.5-flash-lite",
+      ]);
+
+      // 4) Verify exponential backoff delays (base * 2^0 + base * 2^1) before fallback succeeds
+      setGeminiClientOverrideForTests(() => fallbackClient);
+      attemptsByModel.length = 0;
+      const startedAt = Date.now();
+      const timedFallbackRes = await runText("inst", "hello", { retryBaseDelayMs: 20 });
+      const elapsedMs = Date.now() - startedAt;
+      expect(timedFallbackRes).toEqual({ text: '{"ok":true}', error: null });
+      expect(attemptsByModel).toEqual([
+        "gemini-4-hydrogen",
+        "gemini-4-hydrogen",
+        "gemini-4-hydrogen",
+        "gemini-3.5-flash-lite",
+      ]);
+      expect(elapsedMs).toBeGreaterThanOrEqual(45);
+
+      // 5) Non-retryable 403 does NOT retry or fall back
+      attemptsByModel.length = 0;
+      const authFailClient: GeminiClientLike = {
+        interactions: {
+          create: (async (params: { model?: string }) => {
+            attemptsByModel.push(String(params.model ?? ""));
+            throw new ApiError({ message: "PERMISSION_DENIED", status: 403 });
+          }) as unknown as GeminiClientLike["interactions"]["create"],
+        } as GeminiClientLike["interactions"],
+        models: {} as GeminiClientLike["models"],
+      };
+      setGeminiClientOverrideForTests(() => authFailClient);
+      const authFail = await runStructured("t", { type: "object" }, "sys", "hi", { retryBaseDelayMs: 0 });
+      expect(authFail).toEqual({ data: null, error: "unconfigured" });
+      expect(attemptsByModel).toEqual(["gemini-4-hydrogen"]);
+    } finally {
+      if (prevModel === undefined) delete process.env["GEMINI_MODEL"];
+      else process.env["GEMINI_MODEL"] = prevModel;
+      if (prevFallback === undefined) delete process.env["GEMINI_FALLBACK_MODEL"];
+      else process.env["GEMINI_FALLBACK_MODEL"] = prevFallback;
     }
   });
 });

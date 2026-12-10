@@ -4,6 +4,11 @@
 // schema-less JSON-object mode (where Interactions API does not support response_mime_type).
 // Never exposes GEMINI_API_KEY to browser code and never returns fake/mock responses when unconfigured.
 import { ApiError, GoogleGenAI } from "@google/genai";
+import {
+  DEFAULT_GENERATION_MODEL,
+  DEFAULT_TRANSCRIPTION_MODEL,
+  resolveGenerationFallbackModel,
+} from "./ai-provider-settings";
 import { resolveRuntimeGeminiConfig } from "./ai-provider-settings.server";
 
 type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
@@ -17,8 +22,10 @@ export type AiErrorCode =
   | "unconfigured"
   | "unavailable";
 
-export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
-export const DEFAULT_GEMINI_TRANSCRIBE_MODEL = "gemini-3.5-transcribe";
+export const DEFAULT_GEMINI_MODEL = DEFAULT_GENERATION_MODEL;
+export const DEFAULT_GEMINI_TRANSCRIBE_MODEL = DEFAULT_TRANSCRIPTION_MODEL;
+const MAX_503_RETRIES = 2;
+const DEFAULT_503_BACKOFF_BASE_MS = 250;
 
 export const GEORGIAN_HEBREW_TRANSLIT_RULES = `STRICT GEORGIAN PHONETIC TRANSLITERATION RULES FOR HEBREW:
 Whenever you write Hebrew pronunciation or transliteration for a Georgian learner, use ONLY the Georgian alphabet (მხედრული) and NEVER Latin letters.
@@ -65,6 +72,10 @@ export function getGeminiApiKey(): string {
 
 export function getGeminiModel(): string {
   return process.env["GEMINI_MODEL"]?.trim() || DEFAULT_GEMINI_MODEL;
+}
+
+export function getGeminiFallbackModel(primaryModel = getGeminiModel()): string {
+  return resolveGenerationFallbackModel(primaryModel, process.env["GEMINI_FALLBACK_MODEL"]);
 }
 
 export function getGeminiTranscribeModel(): string {
@@ -117,6 +128,7 @@ function getClient(
 async function resolveRuntimeConfigOrThrow(): Promise<{
   apiKey: string;
   generationModel: string;
+  generationFallbackModel: string;
   transcriptionModel: string;
 }> {
   const runtime = await resolveRuntimeGeminiConfig();
@@ -215,16 +227,33 @@ export function classifyAiError(e: unknown): AiErrorCode {
   return "unavailable";
 }
 
-function isTransientRetryable(code: AiErrorCode, e: unknown): boolean {
-  if (code !== "unavailable") return false;
-  if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+function extractHttpStatus(e: unknown): number | undefined {
+  if (e instanceof GeminiAdapterError && e.httpStatus !== undefined) return e.httpStatus;
+  if (e instanceof ApiError) return e.status;
+  const obj = e && typeof e === "object" ? (e as Record<string, unknown>) : null;
+  if (typeof obj?.["status"] === "number") return obj["status"];
+  if (typeof obj?.["statusCode"] === "number") return obj["statusCode"];
+  if (typeof obj?.["httpStatus"] === "number") return obj["httpStatus"];
+  return undefined;
+}
+
+function is503ServiceUnavailable(e: unknown): boolean {
+  const status = extractHttpStatus(e);
+  if (status === 503) return true;
+  if (status !== undefined && status >= 400 && status < 500) return false;
+  const obj = e && typeof e === "object" ? (e as Record<string, unknown>) : null;
+  const code = typeof obj?.["code"] === "string" ? obj["code"] : "";
+  const message =
+    e instanceof Error ? e.message : typeof obj?.["message"] === "string" ? obj["message"] : "";
+  return code === "UNAVAILABLE" || /\b503\b|UNAVAILABLE|high demand/i.test(message);
+}
+
+function isFallbackEligibleError(code: AiErrorCode, e: unknown): boolean {
+  if (code !== "unavailable" && code !== "timeout") {
     return false;
   }
-  const status =
-    e && typeof e === "object" && typeof (e as { status?: unknown }).status === "number"
-      ? (e as { status: number }).status
-      : undefined;
-  if (status !== undefined && status >= 400 && status < 500) {
+  const status = extractHttpStatus(e);
+  if (status !== undefined && status >= 400 && status < 500 && status !== 404 && status !== 408) {
     return false;
   }
   return true;
@@ -234,6 +263,7 @@ async function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) {
     throw new GeminiAdapterError("cancelled", "cancelled");
   }
+  if (ms <= 0) return;
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
@@ -245,6 +275,76 @@ async function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
     };
     signal?.addEventListener("abort", onAbort, { once: true });
   });
+}
+
+type GenerationExecutionOpts = {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  client?: GeminiClientLike;
+  retryBaseDelayMs?: number;
+};
+
+async function runModelWith503Retries<T>(
+  model: string,
+  fn: (model: string) => Promise<T>,
+  opts?: GenerationExecutionOpts,
+): Promise<{ ok: true; value: T } | { ok: false; error: unknown; code: AiErrorCode }> {
+  const baseDelayMs = opts?.retryBaseDelayMs ?? DEFAULT_503_BACKOFF_BASE_MS;
+  for (let retry = 0; retry <= MAX_503_RETRIES; retry++) {
+    try {
+      const value = await fn(model);
+      return { ok: true, value };
+    } catch (e) {
+      const code = classifyAiError(e);
+      if (
+        retry < MAX_503_RETRIES &&
+        code === "unavailable" &&
+        is503ServiceUnavailable(e) &&
+        !opts?.signal?.aborted
+      ) {
+        try {
+          await sleepWithAbort(baseDelayMs * Math.pow(2, retry), opts?.signal);
+          continue;
+        } catch (abortErr) {
+          return { ok: false, error: abortErr, code: classifyAiError(abortErr) };
+        }
+      }
+      return { ok: false, error: e, code };
+    }
+  }
+  return { ok: false, error: new Error("unavailable"), code: "unavailable" };
+}
+
+async function executeGenerationWithRetryAndFallback<T>(
+  primaryModel: string,
+  fallbackModel: string,
+  fn: (model: string) => Promise<T>,
+  opts?: GenerationExecutionOpts,
+): Promise<{ ok: true; value: T; modelUsed: string } | { ok: false; code: AiErrorCode }> {
+  const primaryRes = await runModelWith503Retries(primaryModel, fn, opts);
+  if (primaryRes.ok) {
+    return { ok: true, value: primaryRes.value, modelUsed: primaryModel };
+  }
+
+  if (
+    fallbackModel &&
+    fallbackModel !== primaryModel &&
+    isFallbackEligibleError(primaryRes.code, primaryRes.error) &&
+    !opts?.signal?.aborted
+  ) {
+    console.warn("Primary Gemini generation model unavailable; switching to fallback model", {
+      primaryModel,
+      fallbackModel,
+      reason: primaryRes.code,
+    });
+    const fallbackRes = await runModelWith503Retries(fallbackModel, fn, opts);
+    if (fallbackRes.ok) {
+      return { ok: true, value: fallbackRes.value, modelUsed: fallbackModel };
+    }
+    return { ok: false, code: fallbackRes.code };
+  }
+
+  return { ok: false, code: primaryRes.code };
 }
 
 function parseDataImageUrl(
@@ -337,12 +437,13 @@ function partsToModelContentParts(content: string | Part[]) {
 export async function runGemini(
   messages: Msg[],
   json = false,
-  opts?: { signal?: AbortSignal; timeoutMs?: number; client?: GeminiClientLike },
+  opts?: GenerationExecutionOpts,
 ): Promise<{ text: string; error: string | null }> {
   try {
     const runtime = opts?.client ? null : await resolveRuntimeConfigOrThrow();
     const client = getClient("standard", opts?.client, runtime?.apiKey);
-    const model = runtime?.generationModel || getGeminiModel();
+    const primaryModel = runtime?.generationModel || getGeminiModel();
+    const fallbackModel = runtime?.generationFallbackModel || getGeminiFallbackModel(primaryModel);
 
     const systemParts: string[] = [];
     const turns: Exclude<Msg, { role: "system" }>[] = [];
@@ -362,16 +463,24 @@ export async function runGemini(
         role: m.role === "assistant" ? ("model" as const) : ("user" as const),
         parts: partsToModelContentParts(m.content),
       }));
-      const response = await client.models.generateContent({
-        model,
-        contents,
-        config: {
-          ...(systemInstruction ? { systemInstruction } : {}),
-          responseMimeType: "application/json",
-          ...(opts?.signal ? { abortSignal: opts.signal } : {}),
+      const res = await executeGenerationWithRetryAndFallback(
+        primaryModel,
+        fallbackModel,
+        async (activeModel) => {
+          const response = await client.models.generateContent({
+            model: activeModel,
+            contents,
+            config: {
+              ...(systemInstruction ? { systemInstruction } : {}),
+              responseMimeType: "application/json",
+              ...(opts?.signal ? { abortSignal: opts.signal } : {}),
+            },
+          });
+          return response.text ?? "";
         },
-      });
-      return { text: response.text ?? "", error: null };
+        opts,
+      );
+      return res.ok ? { text: res.value, error: null } : { text: "", error: res.code };
     }
 
     const input =
@@ -384,17 +493,25 @@ export async function runGemini(
             content: partsToInteractionContent(m.content),
           }));
 
-    const interaction = await client.interactions.create(
-      {
-        model,
-        ...(systemInstruction ? { system_instruction: systemInstruction } : {}),
-        input,
-        store: false,
+    const res = await executeGenerationWithRetryAndFallback(
+      primaryModel,
+      fallbackModel,
+      async (activeModel) => {
+        const interaction = await client.interactions.create(
+          {
+            model: activeModel,
+            ...(systemInstruction ? { system_instruction: systemInstruction } : {}),
+            input,
+            store: false,
+          },
+          buildRequestOptions(opts) as never,
+        );
+        return extractTextFromInteraction(interaction);
       },
-      buildRequestOptions(opts) as never,
+      opts,
     );
 
-    return { text: extractTextFromInteraction(interaction), error: null };
+    return res.ok ? { text: res.value, error: null } : { text: "", error: res.code };
   } catch (e) {
     return { text: "", error: classifyAiError(e) };
   }
@@ -404,37 +521,36 @@ export async function runGemini(
 export async function runText(
   instructions: string,
   input: string,
-  opts?: { signal?: AbortSignal; timeoutMs?: number; client?: GeminiClientLike },
+  opts?: GenerationExecutionOpts,
 ): Promise<{ text: string; error: AiErrorCode | null }> {
-  const maxAttempts = 2;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      const runtime = opts?.client ? null : await resolveRuntimeConfigOrThrow();
-      const client = getClient("standard", opts?.client, runtime?.apiKey);
-      const interaction = await client.interactions.create(
-        {
-          model: runtime?.generationModel || getGeminiModel(),
-          system_instruction: instructions,
-          input,
-          store: false,
-        },
-        buildRequestOptions(opts) as never,
-      );
-      return { text: extractTextFromInteraction(interaction), error: null };
-    } catch (e) {
-      const code = classifyAiError(e);
-      if (attempt < maxAttempts && isTransientRetryable(code, e) && !opts?.signal?.aborted) {
-        try {
-          await sleepWithAbort(250 * attempt, opts?.signal);
-          continue;
-        } catch (abortErr) {
-          return { text: "", error: classifyAiError(abortErr) };
-        }
-      }
-      return { text: "", error: code };
-    }
+  try {
+    const runtime = opts?.client ? null : await resolveRuntimeConfigOrThrow();
+    const client = getClient("standard", opts?.client, runtime?.apiKey);
+    const primaryModel = runtime?.generationModel || getGeminiModel();
+    const fallbackModel = runtime?.generationFallbackModel || getGeminiFallbackModel(primaryModel);
+
+    const res = await executeGenerationWithRetryAndFallback(
+      primaryModel,
+      fallbackModel,
+      async (activeModel) => {
+        const interaction = await client.interactions.create(
+          {
+            model: activeModel,
+            system_instruction: instructions,
+            input,
+            store: false,
+          },
+          buildRequestOptions(opts) as never,
+        );
+        return extractTextFromInteraction(interaction);
+      },
+      opts,
+    );
+
+    return res.ok ? { text: res.value, error: null } : { text: "", error: res.code };
+  } catch (e) {
+    return { text: "", error: classifyAiError(e) };
   }
-  return { text: "", error: "unavailable" };
 }
 
 /**
@@ -446,95 +562,151 @@ export async function runStructured<T>(
   schema: Record<string, unknown>,
   instructions: string,
   input: string,
-  opts?: { signal?: AbortSignal; timeoutMs?: number; client?: GeminiClientLike },
+  opts?: GenerationExecutionOpts,
 ): Promise<{ data: T | null; error: AiErrorCode | null }> {
-  const maxAttempts = 2;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      const runtime = opts?.client ? null : await resolveRuntimeConfigOrThrow();
-      const client = getClient("standard", opts?.client, runtime?.apiKey);
-      const interaction = await client.interactions.create(
-        {
-          model: runtime?.generationModel || getGeminiModel(),
-          system_instruction: instructions,
-          input,
-          response_format: schema,
-          store: false,
-        },
-        buildRequestOptions(opts) as never,
-      );
-      const text = extractTextFromInteraction(interaction);
-      const data = parseJson<T>(text);
-      return data ? { data, error: null } : { data: null, error: "unavailable" };
-    } catch (e) {
-      const code = classifyAiError(e);
-      if (attempt < maxAttempts && isTransientRetryable(code, e) && !opts?.signal?.aborted) {
-        try {
-          await sleepWithAbort(250 * attempt, opts?.signal);
-          continue;
-        } catch (abortErr) {
-          return { data: null, error: classifyAiError(abortErr) };
-        }
-      }
-      return { data: null, error: code };
+  try {
+    const runtime = opts?.client ? null : await resolveRuntimeConfigOrThrow();
+    const client = getClient("standard", opts?.client, runtime?.apiKey);
+    const primaryModel = runtime?.generationModel || getGeminiModel();
+    const fallbackModel = runtime?.generationFallbackModel || getGeminiFallbackModel(primaryModel);
+
+    const res = await executeGenerationWithRetryAndFallback(
+      primaryModel,
+      fallbackModel,
+      async (activeModel) => {
+        const interaction = await client.interactions.create(
+          {
+            model: activeModel,
+            system_instruction: instructions,
+            input,
+            response_format: schema,
+            store: false,
+          },
+          buildRequestOptions(opts) as never,
+        );
+        return extractTextFromInteraction(interaction);
+      },
+      opts,
+    );
+
+    if (!res.ok) {
+      return { data: null, error: res.code };
     }
+    const data = parseJson<T>(res.value);
+    return data ? { data, error: null } : { data: null, error: "unavailable" };
+  } catch (e) {
+    return { data: null, error: classifyAiError(e) };
   }
-  return { data: null, error: "unavailable" };
 }
 
 /**
  * Genuine incremental Gemini Interactions API stream (`stream: true`),
  * yielding raw text deltas directly as Google's SSE stream emits them.
+ * Retries 503 errors up to 2 times with exponential backoff and falls back to the configured
+ * fallback model if the primary model fails before emitting output.
  */
 export async function* streamStructuredDeltas(
   _name: string,
   schema: Record<string, unknown>,
   instructions: string,
   input: string,
-  opts?: { signal?: AbortSignal; timeoutMs?: number; client?: GeminiClientLike },
+  opts?: GenerationExecutionOpts,
 ): AsyncGenerator<string, void, void> {
   const runtime = opts?.client ? null : await resolveRuntimeConfigOrThrow();
   const client = getClient("standard", opts?.client, runtime?.apiKey);
-  const stream = await client.interactions.create(
-    {
-      model: runtime?.generationModel || getGeminiModel(),
-      system_instruction: instructions,
-      input,
-      response_format: schema,
-      store: false,
-      stream: true,
-    },
-    buildRequestOptions(opts) as never,
-  );
+  const primaryModel = runtime?.generationModel || getGeminiModel();
+  const fallbackModel = runtime?.generationFallbackModel || getGeminiFallbackModel(primaryModel);
+  const candidateModels =
+    fallbackModel && fallbackModel !== primaryModel ? [primaryModel, fallbackModel] : [primaryModel];
+  const baseDelayMs = opts?.retryBaseDelayMs ?? DEFAULT_503_BACKOFF_BASE_MS;
 
-  let yieldedAnyText = false;
-  for await (const event of stream) {
-    if (opts?.signal?.aborted) {
-      throw new GeminiAdapterError("cancelled", "cancelled");
-    }
-    if (event.event_type === "step.delta") {
-      const delta = event.delta as { type?: string; text?: string };
-      if (delta?.type === "text" && typeof delta.text === "string" && delta.text.length > 0) {
-        yieldedAnyText = true;
-        yield delta.text;
-      }
-    } else if (event.event_type === "error") {
-      const errObj = (event as { error?: { code?: string; message?: string } }).error;
-      const msg = errObj?.message || errObj?.code || "Gemini stream error";
-      const mapped = classifyAiError({ code: errObj?.code, message: msg });
-      throw new GeminiAdapterError(mapped, msg);
-    } else if (event.event_type === "interaction.completed" && !yieldedAnyText) {
-      const interaction = (event as { interaction?: Parameters<typeof extractTextFromInteraction>[0] })
-        .interaction;
-      if (interaction) {
-        const fallbackText = extractTextFromInteraction(interaction);
-        if (fallbackText) {
-          yieldedAnyText = true;
-          yield fallbackText;
+  let lastError: unknown = null;
+
+  for (let modelIdx = 0; modelIdx < candidateModels.length; modelIdx++) {
+    const activeModel = candidateModels[modelIdx]!;
+    let shouldTryFallback = false;
+
+    for (let retry = 0; retry <= MAX_503_RETRIES; retry++) {
+      let yieldedAnyText = false;
+      try {
+        const stream = await client.interactions.create(
+          {
+            model: activeModel,
+            system_instruction: instructions,
+            input,
+            response_format: schema,
+            store: false,
+            stream: true,
+          },
+          buildRequestOptions(opts) as never,
+        );
+
+        for await (const event of stream) {
+          if (opts?.signal?.aborted) {
+            throw new GeminiAdapterError("cancelled", "cancelled");
+          }
+          if (event.event_type === "step.delta") {
+            const delta = event.delta as { type?: string; text?: string };
+            if (delta?.type === "text" && typeof delta.text === "string" && delta.text.length > 0) {
+              yieldedAnyText = true;
+              yield delta.text;
+            }
+          } else if (event.event_type === "error") {
+            const errObj = (event as { error?: { code?: string; message?: string } }).error;
+            const msg = errObj?.message || errObj?.code || "Gemini stream error";
+            const streamStatus = errObj?.code === "UNAVAILABLE" ? 503 : undefined;
+            const mapped = classifyAiError({
+              code: errObj?.code,
+              message: msg,
+              ...(streamStatus ? { status: streamStatus } : {}),
+            });
+            throw new GeminiAdapterError(mapped, msg, streamStatus);
+          } else if (event.event_type === "interaction.completed" && !yieldedAnyText) {
+            const interaction = (
+              event as { interaction?: Parameters<typeof extractTextFromInteraction>[0] }
+            ).interaction;
+            if (interaction) {
+              const fallbackText = extractTextFromInteraction(interaction);
+              if (fallbackText) {
+                yieldedAnyText = true;
+                yield fallbackText;
+              }
+            }
+          }
         }
+        return;
+      } catch (e) {
+        lastError = e;
+        if (yieldedAnyText || opts?.signal?.aborted) {
+          throw e;
+        }
+        const code = classifyAiError(e);
+        if (retry < MAX_503_RETRIES && code === "unavailable" && is503ServiceUnavailable(e)) {
+          await sleepWithAbort(baseDelayMs * Math.pow(2, retry), opts?.signal);
+          continue;
+        }
+        if (
+          modelIdx + 1 < candidateModels.length &&
+          isFallbackEligibleError(code, e)
+        ) {
+          console.warn("Primary Gemini streaming model unavailable; switching to fallback model", {
+            primaryModel: activeModel,
+            fallbackModel: candidateModels[modelIdx + 1],
+            reason: code,
+          });
+          shouldTryFallback = true;
+          break;
+        }
+        throw e;
       }
+    }
+
+    if (!shouldTryFallback) {
+      break;
     }
   }
+
+  throw lastError ?? new GeminiAdapterError("unavailable", "Gemini stream unavailable");
 }
 
 function normalizeAudioMime(mime: string): string {

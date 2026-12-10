@@ -17,6 +17,7 @@ import type { Json } from "@/integrations/supabase/types";
 import {
   DEFAULT_GENERATION_MODEL,
   DEFAULT_TRANSCRIPTION_MODEL,
+  resolveGenerationFallbackModel,
   type AccessibleGeminiModel,
   type AiAuthProbeResult,
   type AiConnectionTestResult,
@@ -33,6 +34,8 @@ const HKDF_INFO = Buffer.from("aes-256-gcm-gemini-api-key", "utf8");
 const MIN_ENCRYPTION_SECRET_LEN = 16;
 const PROBE_TIMEOUT_MS = 12_000;
 const RUNTIME_CACHE_TTL_MS = 30_000;
+const MAX_503_RETRIES = 2;
+const DEFAULT_503_BACKOFF_BASE_MS = 250;
 
 export type StoredAiProviderRecord = {
   encryptedApiKey: string | null;
@@ -95,6 +98,8 @@ export type AiSettingsServerDeps = {
   insertAdminRow?: (userId: string, note: string) => Promise<boolean>;
   bootstrapSecret?: string;
   createGeminiClient?: (apiKey: string, apiVersion: "v1" | "v1beta") => GeminiProbeClient;
+  fallbackModel?: string;
+  retryBaseDelayMs?: number;
   now?: () => Date;
 };
 
@@ -178,6 +183,7 @@ export type RuntimeGeminiConfigResult =
       ok: true;
       apiKey: string;
       generationModel: string;
+      generationFallbackModel: string;
       transcriptionModel: string;
       source: AiCredentialSource;
     }
@@ -190,6 +196,7 @@ export type RuntimeGeminiConfigResult =
 let storeOverrideForTests: AiProviderStoreAdapter | null = null;
 let runtimeCache: {
   expiresAt: number;
+  envSignature: string;
   config: Extract<RuntimeGeminiConfigResult, { ok: true }>;
 } | null = null;
 
@@ -319,14 +326,23 @@ export function getPersistenceStatus(deps?: AiSettingsServerDeps): AiPersistence
 export async function resolveRuntimeGeminiConfig(
   deps?: AiSettingsServerDeps,
 ): Promise<RuntimeGeminiConfigResult> {
-  const nowMs = Date.now();
-  if (!deps?.store && !deps?.encryptionSecret && runtimeCache && runtimeCache.expiresAt > nowMs) {
-    return runtimeCache.config;
-  }
-
   const envKey = process.env["GEMINI_API_KEY"]?.trim() ?? "";
   const envGenModel = process.env["GEMINI_MODEL"]?.trim() || DEFAULT_GENERATION_MODEL;
+  const envFallbackModel = process.env["GEMINI_FALLBACK_MODEL"]?.trim() ?? "";
   const envTranscribeModel = process.env["GEMINI_TRANSCRIBE_MODEL"]?.trim() || DEFAULT_TRANSCRIPTION_MODEL;
+  const envSignature = `${envGenModel}|${envFallbackModel}|${envTranscribeModel}|${envKey ? "1" : "0"}`;
+
+  const nowMs = Date.now();
+  if (
+    !deps?.store &&
+    !deps?.encryptionSecret &&
+    !deps?.fallbackModel &&
+    runtimeCache &&
+    runtimeCache.expiresAt > nowMs &&
+    runtimeCache.envSignature === envSignature
+  ) {
+    return runtimeCache.config;
+  }
 
   const store = deps?.store ?? createDefaultStoreAdapter(deps?.encryptionSecret);
   if (store.mode !== "encrypted_store") {
@@ -345,15 +361,20 @@ export async function resolveRuntimeGeminiConfig(
       };
     }
 
+    const generationFallbackModel = resolveGenerationFallbackModel(
+      envGenModel,
+      deps?.fallbackModel ?? process.env["GEMINI_FALLBACK_MODEL"],
+    );
     const resolved: Extract<RuntimeGeminiConfigResult, { ok: true }> = {
       ok: true,
       apiKey: envKey,
       generationModel: envGenModel,
+      generationFallbackModel,
       transcriptionModel: envTranscribeModel,
       source: envKey ? "environment_secret" : "none",
     };
-    if (!deps?.store && !deps?.encryptionSecret) {
-      runtimeCache = { expiresAt: nowMs + RUNTIME_CACHE_TTL_MS, config: resolved };
+    if (!deps?.store && !deps?.encryptionSecret && !deps?.fallbackModel) {
+      runtimeCache = { expiresAt: nowMs + RUNTIME_CACHE_TTL_MS, envSignature, config: resolved };
     }
     return resolved;
   }
@@ -410,16 +431,23 @@ export async function resolveRuntimeGeminiConfig(
     source = "encrypted_store";
   }
 
+  const generationFallbackModel = resolveGenerationFallbackModel(
+    generationModel,
+    deps?.fallbackModel ?? process.env["GEMINI_FALLBACK_MODEL"],
+  );
+
   const resolved: Extract<RuntimeGeminiConfigResult, { ok: true }> = {
     ok: true,
     apiKey,
     generationModel,
+    generationFallbackModel,
     transcriptionModel,
     source,
   };
-  if (!deps?.store && !deps?.encryptionSecret) {
+  if (!deps?.store && !deps?.encryptionSecret && !deps?.fallbackModel) {
     runtimeCache = {
       expiresAt: nowMs + RUNTIME_CACHE_TTL_MS,
+      envSignature,
       config: resolved,
     };
   }
@@ -1087,10 +1115,84 @@ export async function probeGeminiAuth(
   }
 }
 
+function is503UnavailableError(err: unknown): boolean {
+  const obj = err && typeof err === "object" ? (err as Record<string, unknown>) : null;
+  const httpStatus =
+    err instanceof ApiError
+      ? err.status
+      : typeof obj?.["status"] === "number"
+        ? obj["status"]
+        : typeof obj?.["statusCode"] === "number"
+          ? obj["statusCode"]
+          : typeof obj?.["httpStatus"] === "number"
+            ? obj["httpStatus"]
+            : undefined;
+  if (httpStatus === 503) return true;
+  if (httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500) return false;
+  const code = typeof obj?.["code"] === "string" ? obj["code"] : "";
+  const msg = err instanceof Error ? err.message : typeof obj?.["message"] === "string" ? obj["message"] : "";
+  return code === "UNAVAILABLE" || /\b503\b|UNAVAILABLE|high demand/i.test(msg);
+}
+
+async function probeSingleGenerationModel(
+  cleanKey: string,
+  cleanModel: string,
+  deps?: AiSettingsServerDeps,
+): Promise<AiModelProbeResult> {
+  const testedAt = (deps?.now?.() ?? new Date()).toISOString();
+  const factory = deps?.createGeminiClient ?? defaultCreateGeminiClient;
+  const baseDelayMs = deps?.retryBaseDelayMs ?? DEFAULT_503_BACKOFF_BASE_MS;
+
+  for (let attempt = 0; attempt <= MAX_503_RETRIES; attempt++) {
+    const abortCtrl = new AbortController();
+    try {
+      const client = factory(cleanKey, "v1");
+      await withTimeout(
+        client.models.generateContent({
+          model: cleanModel,
+          contents: "Reply with OK.",
+          config: { abortSignal: abortCtrl.signal },
+        }),
+        PROBE_TIMEOUT_MS,
+        abortCtrl,
+      );
+      return {
+        status: "connected",
+        model: cleanModel,
+        testedAt: (deps?.now?.() ?? new Date()).toISOString(),
+        message: `Generation model "${cleanModel}" responded to a live request.`,
+      };
+    } catch (err) {
+      if (attempt < MAX_503_RETRIES && is503UnavailableError(err)) {
+        const delayMs = baseDelayMs * Math.pow(2, attempt);
+        if (delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+        continue;
+      }
+      const classified = classifyGeminiDiagnosticsError(err, [cleanKey]);
+      return {
+        status: classified.status,
+        model: cleanModel,
+        testedAt,
+        message: classified.message,
+      };
+    }
+  }
+
+  return {
+    status: "provider_unavailable",
+    model: cleanModel,
+    testedAt,
+    message: "Google Gemini provider is currently unavailable.",
+  };
+}
+
 export async function probeGenerationModel(
   apiKey: string,
   model: string,
   deps?: AiSettingsServerDeps,
+  opts?: { allowFallback?: boolean; fallbackModel?: string },
 ): Promise<AiModelProbeResult> {
   const testedAt = (deps?.now?.() ?? new Date()).toISOString();
   const cleanKey = apiKey.trim();
@@ -1104,34 +1206,38 @@ export async function probeGenerationModel(
     };
   }
 
-  const factory = deps?.createGeminiClient ?? defaultCreateGeminiClient;
-  const abortCtrl = new AbortController();
-  try {
-    const client = factory(cleanKey, "v1");
-    await withTimeout(
-      client.models.generateContent({
-        model: cleanModel,
-        contents: "Reply with OK.",
-        config: { abortSignal: abortCtrl.signal },
-      }),
-      PROBE_TIMEOUT_MS,
-      abortCtrl,
-    );
+  const primary = await probeSingleGenerationModel(cleanKey, cleanModel, deps);
+  if (primary.status === "connected" || !opts?.allowFallback) {
+    return primary;
+  }
+
+  const canFallback =
+    primary.status === "provider_unavailable" ||
+    primary.status === "timeout" ||
+    primary.status === "model_not_found";
+  if (!canFallback) {
+    return primary;
+  }
+
+  const fallbackModel = resolveGenerationFallbackModel(
+    cleanModel,
+    opts.fallbackModel ?? deps?.fallbackModel ?? process.env["GEMINI_FALLBACK_MODEL"],
+  );
+  if (!fallbackModel || fallbackModel === cleanModel) {
+    return primary;
+  }
+
+  const fallback = await probeSingleGenerationModel(cleanKey, fallbackModel, deps);
+  if (fallback.status === "connected") {
     return {
       status: "connected",
-      model: cleanModel,
-      testedAt,
-      message: `Generation model "${cleanModel}" responded to a live request.`,
-    };
-  } catch (err) {
-    const classified = classifyGeminiDiagnosticsError(err, [cleanKey]);
-    return {
-      status: classified.status,
-      model: cleanModel,
-      testedAt,
-      message: classified.message,
+      model: fallbackModel,
+      testedAt: fallback.testedAt,
+      message: `Primary model "${cleanModel}" was unavailable (${primary.message}); fallback model "${fallbackModel}" responded to a live request.`,
     };
   }
+
+  return primary;
 }
 
 export async function probeTranscriptionModel(
@@ -1222,6 +1328,10 @@ export async function getAdminAiProviderSettingsView(
     record?.generationModel?.trim() ||
     process.env["GEMINI_MODEL"]?.trim() ||
     DEFAULT_GENERATION_MODEL;
+  const generationFallbackModel = resolveGenerationFallbackModel(
+    generationModel,
+    deps?.fallbackModel ?? process.env["GEMINI_FALLBACK_MODEL"],
+  );
   const transcriptionModel =
     record?.transcriptionModel?.trim() ||
     process.env["GEMINI_TRANSCRIBE_MODEL"]?.trim() ||
@@ -1236,6 +1346,7 @@ export async function getAdminAiProviderSettingsView(
     maskedKey,
     keyUpdatedAt: record?.keyUpdatedAt ?? null,
     generationModel,
+    generationFallbackModel,
     transcriptionModel,
     persistence,
     lastTest: {
@@ -1352,7 +1463,9 @@ export async function saveAdminAiProviderSettings(
     }
     const availableIds = new Set(listed.models.map((m) => m.id));
     if (!availableIds.has(genModel)) {
-      const genProbe = await probeGenerationModel(effectiveKeyForValidation, genModel, deps);
+      const genProbe = await probeGenerationModel(effectiveKeyForValidation, genModel, deps, {
+        allowFallback: false,
+      });
       if (genProbe.status !== "connected") {
         return {
           ok: false,
@@ -1496,6 +1609,10 @@ export async function runAdminGeminiConnectionTest(
       maskedKey: null,
       keyUpdatedAt: null,
       generationModel: normalizeModelId(input.generationModel ?? DEFAULT_GENERATION_MODEL),
+      generationFallbackModel: resolveGenerationFallbackModel(
+        normalizeModelId(input.generationModel ?? DEFAULT_GENERATION_MODEL),
+        deps?.fallbackModel ?? process.env["GEMINI_FALLBACK_MODEL"],
+      ),
       transcriptionModel: normalizeModelId(input.transcriptionModel ?? DEFAULT_TRANSCRIPTION_MODEL),
       persistence: { available: false, mode: "unconfigured", missingConfig: ["DATABASE_UNAVAILABLE"] },
       lastTest: { status: null, testedAt: null, message: null, generation: null, transcription: null },
@@ -1520,6 +1637,10 @@ export async function runAdminGeminiConnectionTest(
 
   const { apiKey, fromStoredOrEnv } = candidate;
   const genModel = normalizeModelId(input.generationModel ?? currentView.generationModel);
+  const genFallbackModel = resolveGenerationFallbackModel(
+    genModel,
+    deps?.fallbackModel ?? process.env["GEMINI_FALLBACK_MODEL"],
+  );
   const transModel = normalizeModelId(input.transcriptionModel ?? currentView.transcriptionModel);
 
   if (!apiKey) {
@@ -1544,12 +1665,18 @@ export async function runAdminGeminiConnectionTest(
   let transcription: AiModelProbeResult | undefined;
 
   if (input.scope === "generation") {
-    generation = await probeGenerationModel(apiKey, genModel, deps);
+    generation = await probeGenerationModel(apiKey, genModel, deps, {
+      allowFallback: true,
+      fallbackModel: genFallbackModel,
+    });
   } else if (input.scope === "transcription") {
     transcription = await probeTranscriptionModel(apiKey, transModel, deps);
   } else if (input.scope === "all") {
     if (auth.status === "connected") {
-      generation = await probeGenerationModel(apiKey, genModel, deps);
+      generation = await probeGenerationModel(apiKey, genModel, deps, {
+        allowFallback: true,
+        fallbackModel: genFallbackModel,
+      });
       transcription = await probeTranscriptionModel(apiKey, transModel, deps);
     }
   }
@@ -1575,7 +1702,8 @@ export async function runAdminGeminiConnectionTest(
       message = transcription.message;
     } else {
       overallStatus = "connected";
-      message = `Connected: API key, generation (${genModel}), and transcription (${transModel}) verified.`;
+      const testedGenModel = generation?.model || genModel;
+      message = `Connected: API key, generation (${testedGenModel}), and transcription (${transModel}) verified.`;
     }
   }
 
