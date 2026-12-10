@@ -25,7 +25,14 @@ const wordSchema = z.object({
   t: z
     .unknown()
     .optional()
-    .transform((value) => (typeof value === "string" && value.trim() ? value.trim() : null)),
+    .transform((value) => {
+      if (typeof value === "string" && value.trim()) return value.trim();
+      if (Array.isArray(value)) {
+        const first = value.find((item): item is string => typeof item === "string" && item.trim().length > 0);
+        if (first) return first.trim();
+      }
+      return null;
+    }),
   alternatives: optionalList,
   accepted: optionalList,
   ctx: optionalText,
@@ -37,16 +44,64 @@ const wordSchema = z.object({
 export type AiWord = z.infer<typeof wordSchema>;
 const NAMES = { he: "Hebrew", ka: "Georgian", en: "English" } as const;
 
+function isWordEntryLike(obj: Record<string, unknown>): boolean {
+  return (
+    typeof obj["w"] === "string" ||
+    typeof obj["word"] === "string" ||
+    typeof obj["token"] === "string" ||
+    typeof obj["source"] === "string"
+  );
+}
+
+function mapObjectToEntries(mapObj: Record<string, unknown>): unknown[] {
+  const entries: unknown[] = [];
+  for (const [key, val] of Object.entries(mapObj)) {
+    const w = key.trim();
+    if (!w) continue;
+    if (typeof val === "string" || val === null) {
+      entries.push({ w, t: val });
+    } else if (val && typeof val === "object" && !Array.isArray(val)) {
+      entries.push({ w, ...(val as Record<string, unknown>) });
+    }
+  }
+  return entries;
+}
+
 function extractCandidateItems(raw: unknown): unknown[] | null {
   if (Array.isArray(raw)) return raw;
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
   for (const key of ["items", "translations", "words", "results", "data"]) {
-    if (Array.isArray(obj[key])) {
-      return obj[key] as unknown[];
+    const val = obj[key];
+    if (Array.isArray(val)) {
+      return val;
+    }
+    if (val && typeof val === "object") {
+      const inner = val as Record<string, unknown>;
+      if (isWordEntryLike(inner)) return [inner];
+      const mapped = mapObjectToEntries(inner);
+      if (mapped.length > 0) return mapped;
     }
   }
-  return null;
+  if (isWordEntryLike(obj)) return [obj];
+  const mapped = mapObjectToEntries(obj);
+  return mapped.length > 0 ? mapped : null;
+}
+
+function normalizeCandidateEntry(entry: unknown): unknown {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+  const obj = entry as Record<string, unknown>;
+  const w = obj["w"] ?? obj["word"] ?? obj["token"] ?? obj["source"];
+  const t = obj["t"] !== undefined ? obj["t"] : (obj["translation"] ?? obj["meaning"]);
+  const ctx = obj["ctx"] ?? obj["context"];
+  const alternatives = obj["alternatives"] ?? obj["options"];
+  return {
+    ...obj,
+    ...(w !== undefined ? { w } : {}),
+    ...(t !== undefined ? { t } : {}),
+    ...(ctx !== undefined ? { ctx } : {}),
+    ...(alternatives !== undefined ? { alternatives } : {}),
+  };
 }
 
 export async function translateWordsAi(
@@ -102,7 +157,7 @@ Respond ONLY with JSON: {"items":[{"w":"<word exactly as given>","t":"...","ctx"
 
   const items: AiWord[] = [];
   for (const entry of candidates) {
-    const parsed = wordSchema.safeParse(entry);
+    const parsed = wordSchema.safeParse(normalizeCandidateEntry(entry));
     if (parsed.success) {
       items.push(parsed.data);
     }

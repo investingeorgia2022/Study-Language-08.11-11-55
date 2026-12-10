@@ -10,7 +10,9 @@ export type Result =
   | { status: "ok"; t: string; source: Source; ctx?: string; pos?: string; lemma?: string; root?: string; note?: string }
   | { status: "unavailable"; reason: "no-ai" | "not-found" | "error" | "rate_limited" | "credits" };
 
+const TRANSIENT_ERROR_COOLDOWN_MS = 8_000;
 const cache = new Map<string, Result>();
+const transientErrorAt = new Map<string, number>();
 const subs = new Set<() => void>();
 let version = 0;
 const emit = () => { version++; subs.forEach((f) => f()); };
@@ -42,7 +44,22 @@ function stripEdgePunctuation(s: string): string {
 }
 
 async function run(job: Job) {
-  const res = await translateWords({ data: { words: job.words, context: job.context, target: job.target } }).catch(() => ({ items: [], error: "error" as string | null }));
+  const safeWords = job.words.map((w) => w.trim().slice(0, 64)).filter(Boolean);
+  const safeContext = job.context.slice(0, 1800);
+  const res = safeWords.length
+    ? await translateWords({
+        data: { words: safeWords, context: safeContext, target: job.target },
+      }).catch(() => ({ items: [], error: "error" as string | null }))
+    : { items: [], error: null as string | null };
+
+  if (res.error) {
+    console.warn("[TranslateClient] word translation unavailable", {
+      target: job.target,
+      count: safeWords.length,
+      error: res.error,
+    });
+  }
+
   const byNorm = new Map<string, (typeof res.items)[number]>();
   for (const item of res.items) {
     const norm = normalizeWord(item.w);
@@ -50,11 +67,13 @@ async function run(job: Job) {
     const bare = stripEdgePunctuation(norm);
     if (bare && !byNorm.has(bare)) byNorm.set(bare, item);
   }
+  const now = Date.now();
   for (const w of job.words) {
     const k = keyOf(w, job.src, job.target);
-    const normW = normalizeWord(w);
+    const normW = normalizeWord(w.slice(0, 64));
     const it = byNorm.get(normW) ?? byNorm.get(stripEdgePunctuation(normW));
     if (it && it.t) {
+      transientErrorAt.delete(k);
       cache.set(k, {
         status: "ok", t: it.t, source: "ai",
         ...(it.ctx ? { ctx: it.ctx } : {}), ...(it.pos ? { pos: it.pos } : {}),
@@ -62,24 +81,54 @@ async function run(job: Job) {
       });
     } else {
       const reason = res.error === "rate_limited" || res.error === "credits" ? res.error : res.error ? "error" : "not-found";
+      if (reason === "error" || reason === "rate_limited") {
+        transientErrorAt.set(k, now);
+      } else {
+        transientErrorAt.delete(k);
+      }
       cache.set(k, { status: "unavailable", reason });
     }
   }
   emit();
 }
 
+function shouldFetchCached(k: string, existing: Result | undefined, aiAllowed: boolean, now: number): boolean {
+  if (!existing) return true;
+  if (existing.status !== "unavailable") return false;
+  if (existing.reason === "no-ai" && aiAllowed) return true;
+  if ((existing.reason === "error" || existing.reason === "rate_limited") && aiAllowed) {
+    const failedAt = transientErrorAt.get(k) ?? 0;
+    return now - failedAt >= TRANSIENT_ERROR_COOLDOWN_MS;
+  }
+  return false;
+}
+
 /** Ensure translations for these words exist or are being fetched. */
 export function request(words: { text: string; src: Lang }[], targetFor: (src: Lang) => Lang, context: string, aiAllowed: boolean) {
   const groups = new Map<string, { src: Lang; target: Lang; words: string[] }>();
+  const now = Date.now();
   let changed = false;
   for (const { text, src } of words) {
     const target = targetFor(src);
     if (src === target) continue;
     const k = keyOf(text, src, target);
-    if (cache.has(k)) continue;
+    const existing = cache.get(k);
+    if (!shouldFetchCached(k, existing, aiAllowed, now)) continue;
     const local = lookupLocal(normalizeWord(text), src, target);
-    if (local) { cache.set(k, { status: "ok", t: local.t, source: "dictionary", ...(local.pos ? { pos: local.pos } : {}) }); changed = true; continue; }
-    if (!aiAllowed) { cache.set(k, { status: "unavailable", reason: "no-ai" }); changed = true; continue; }
+    if (local) {
+      transientErrorAt.delete(k);
+      cache.set(k, { status: "ok", t: local.t, source: "dictionary", ...(local.pos ? { pos: local.pos } : {}) });
+      changed = true;
+      continue;
+    }
+    if (!aiAllowed) {
+      if (existing?.status !== "unavailable" || existing.reason !== "no-ai") {
+        cache.set(k, { status: "unavailable", reason: "no-ai" });
+        changed = true;
+      }
+      continue;
+    }
+    transientErrorAt.delete(k);
     cache.set(k, { status: "loading" });
     changed = true;
     const gk = `${src}>${target}`;
@@ -95,13 +144,27 @@ export function request(words: { text: string; src: Lang }[], targetFor: (src: L
 }
 
 export function retry(word: string, src: Lang, target: Lang, context: string, aiAllowed: boolean) {
-  cache.delete(keyOf(word, src, target));
+  const k = keyOf(word, src, target);
+  cache.delete(k);
+  transientErrorAt.delete(k);
   request([{ text: word, src }], () => target, context, aiAllowed);
 }
 
 /** Drop failed entries when consent changes so they can be fetched again. */
 export function clearUnavailable() {
-  for (const [k, v] of cache) if (v.status === "unavailable") cache.delete(k);
+  for (const [k, v] of cache) {
+    if (v.status === "unavailable") {
+      cache.delete(k);
+      transientErrorAt.delete(k);
+    }
+  }
+  emit();
+}
+
+export function resetTranslationCacheForTests() {
+  cache.clear();
+  transientErrorAt.clear();
+  queue.length = 0;
   emit();
 }
 

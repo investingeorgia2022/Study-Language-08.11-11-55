@@ -26,7 +26,8 @@ export const DEFAULT_GEMINI_MODEL = DEFAULT_GENERATION_MODEL;
 export const DEFAULT_GEMINI_TRANSCRIBE_MODEL = DEFAULT_TRANSCRIPTION_MODEL;
 const MAX_503_RETRIES = 2;
 const DEFAULT_503_BACKOFF_BASE_MS = 150;
-const DEFAULT_GENERATION_ATTEMPT_TIMEOUT_MS = 4_500;
+const PRIMARY_GENERATION_ATTEMPT_TIMEOUT_MS = 4_500;
+const DEFAULT_GENERATION_ATTEMPT_TIMEOUT_MS = 20_000;
 const PRIMARY_RETRY_BUDGET_MS = 4_800;
 const UNHEALTHY_PRIMARY_COOLDOWN_MS = 60_000;
 
@@ -151,12 +152,12 @@ function getClient(
   return client;
 }
 
-async function resolveRuntimeConfigOrThrow(): Promise<{
-  apiKey: string;
-  generationModel: string;
-  generationFallbackModel: string;
-  transcriptionModel: string;
-}> {
+type ResolvedRuntimeConfig = Extract<
+  Awaited<ReturnType<typeof resolveRuntimeGeminiConfig>>,
+  { ok: true }
+>;
+
+async function resolveRuntimeConfigOrThrow(): Promise<ResolvedRuntimeConfig> {
   const runtime = await resolveRuntimeGeminiConfig();
   if (!runtime.ok) {
     throw new GeminiAdapterError("unconfigured", runtime.message);
@@ -351,18 +352,19 @@ type GenerationExecutionOpts = {
 
 async function runModelWith503Retries<T>(
   model: string,
-  fn: (model: string, attemptSignal: AbortSignal) => Promise<T>,
+  fn: (model: string, attemptSignal: AbortSignal, attemptTimeoutMs: number) => Promise<T>,
   opts?: GenerationExecutionOpts,
   budgetMs?: number,
+  defaultTimeoutMs = DEFAULT_GENERATION_ATTEMPT_TIMEOUT_MS,
 ): Promise<{ ok: true; value: T } | { ok: false; error: unknown; code: AiErrorCode }> {
   const baseDelayMs = opts?.retryBaseDelayMs ?? DEFAULT_503_BACKOFF_BASE_MS;
-  const attemptTimeoutMs = opts?.timeoutMs ?? DEFAULT_GENERATION_ATTEMPT_TIMEOUT_MS;
+  const attemptTimeoutMs = opts?.timeoutMs ?? defaultTimeoutMs;
   const startedAt = Date.now();
 
   for (let retry = 0; retry <= MAX_503_RETRIES; retry++) {
     try {
       const value = await runWithAttemptTimeout(attemptTimeoutMs, opts?.signal, (attemptSignal) =>
-        fn(model, attemptSignal),
+        fn(model, attemptSignal, attemptTimeoutMs),
       );
       return { ok: true, value };
     } catch (e) {
@@ -376,6 +378,12 @@ async function runModelWith503Retries<T>(
         is503ServiceUnavailable(e) &&
         !opts?.signal?.aborted
       ) {
+        logAiDiagnostic("warn", "503_retry", {
+          op: opts?.operation ?? "generation",
+          model,
+          retry: retry + 1,
+          elapsedMs,
+        });
         try {
           await sleepWithAbort(baseDelayMs * Math.pow(2, retry), opts?.signal);
           continue;
@@ -392,14 +400,13 @@ async function runModelWith503Retries<T>(
 async function executeGenerationWithRetryAndFallback<T>(
   primaryModel: string,
   fallbackModel: string,
-  fn: (model: string, attemptSignal: AbortSignal) => Promise<T>,
+  fn: (model: string, attemptSignal: AbortSignal, attemptTimeoutMs: number) => Promise<T>,
   opts?: GenerationExecutionOpts,
 ): Promise<{ ok: true; value: T; modelUsed: string; usedFallback: boolean } | { ok: false; code: AiErrorCode }> {
   const isTestClient = Boolean(opts?.client || testClientOverride);
+  const hasDistinctFallback = Boolean(fallbackModel && fallbackModel !== primaryModel);
   const cooldownUntil = !isTestClient ? unhealthyPrimaryUntil.get(primaryModel) ?? 0 : 0;
-  const skipPrimaryOnCooldown = Boolean(
-    fallbackModel && fallbackModel !== primaryModel && cooldownUntil > Date.now(),
-  );
+  const skipPrimaryOnCooldown = Boolean(hasDistinctFallback && cooldownUntil > Date.now());
 
   if (skipPrimaryOnCooldown) {
     logAiDiagnostic("info", "primary_cooldown_fallback", {
@@ -407,8 +414,22 @@ async function executeGenerationWithRetryAndFallback<T>(
       primaryModel,
       fallbackModel,
     });
-    const cooldownFallback = await runModelWith503Retries(fallbackModel, fn, opts);
+    const cooldownStartedAt = Date.now();
+    const cooldownFallback = await runModelWith503Retries(
+      fallbackModel,
+      fn,
+      opts,
+      undefined,
+      DEFAULT_GENERATION_ATTEMPT_TIMEOUT_MS,
+    );
     if (cooldownFallback.ok) {
+      logAiDiagnostic("info", "fallback_succeeded", {
+        op: opts?.operation ?? "generation",
+        primaryModel,
+        fallbackModel,
+        viaCooldown: true,
+        fallbackMs: Date.now() - cooldownStartedAt,
+      });
       return { ok: true, value: cooldownFallback.value, modelUsed: fallbackModel, usedFallback: true };
     }
     unhealthyPrimaryUntil.delete(primaryModel);
@@ -419,7 +440,8 @@ async function executeGenerationWithRetryAndFallback<T>(
     primaryModel,
     fn,
     opts,
-    fallbackModel && fallbackModel !== primaryModel ? PRIMARY_RETRY_BUDGET_MS : undefined,
+    hasDistinctFallback ? PRIMARY_RETRY_BUDGET_MS : undefined,
+    hasDistinctFallback ? PRIMARY_GENERATION_ATTEMPT_TIMEOUT_MS : DEFAULT_GENERATION_ATTEMPT_TIMEOUT_MS,
   );
   if (primaryRes.ok) {
     unhealthyPrimaryUntil.delete(primaryModel);
@@ -427,8 +449,7 @@ async function executeGenerationWithRetryAndFallback<T>(
   }
 
   if (
-    fallbackModel &&
-    fallbackModel !== primaryModel &&
+    hasDistinctFallback &&
     isFallbackEligibleError(primaryRes.code, primaryRes.error) &&
     !opts?.signal?.aborted
   ) {
@@ -441,7 +462,13 @@ async function executeGenerationWithRetryAndFallback<T>(
       primaryMs: Date.now() - primaryStartedAt,
     });
     const fallbackStartedAt = Date.now();
-    const fallbackRes = await runModelWith503Retries(fallbackModel, fn, opts);
+    const fallbackRes = await runModelWith503Retries(
+      fallbackModel,
+      fn,
+      opts,
+      undefined,
+      DEFAULT_GENERATION_ATTEMPT_TIMEOUT_MS,
+    );
     if (fallbackRes.ok) {
       if (!isTestClient) {
         unhealthyPrimaryUntil.set(primaryModel, Date.now() + UNHEALTHY_PRIMARY_COOLDOWN_MS);
@@ -450,6 +477,7 @@ async function executeGenerationWithRetryAndFallback<T>(
         op: opts?.operation ?? "generation",
         primaryModel,
         fallbackModel,
+        viaCooldown: false,
         fallbackMs: Date.now() - fallbackStartedAt,
       });
       return { ok: true, value: fallbackRes.value, modelUsed: fallbackModel, usedFallback: true };
@@ -461,6 +489,7 @@ async function executeGenerationWithRetryAndFallback<T>(
       primaryCode: primaryRes.code,
       fallbackCode: fallbackRes.code,
       fallbackStatus: extractHttpStatus(fallbackRes.error) ?? null,
+      fallbackMs: Date.now() - fallbackStartedAt,
     });
     return { ok: false, code: fallbackRes.code };
   }
@@ -512,6 +541,13 @@ function buildRequestOptions(opts?: { signal?: AbortSignal; timeoutMs?: number }
   if (opts?.signal) reqOpts["signal"] = opts.signal;
   if (opts?.timeoutMs) reqOpts["timeout_ms"] = opts.timeoutMs;
   return Object.keys(reqOpts).length > 0 ? reqOpts : undefined;
+}
+
+function buildGenerationRequestOptions(opts?: { signal?: AbortSignal; timeoutMs?: number }) {
+  const reqOpts: Record<string, unknown> = { maxRetries: 0 };
+  if (opts?.signal) reqOpts["signal"] = opts.signal;
+  if (opts?.timeoutMs) reqOpts["timeout_ms"] = opts.timeoutMs;
+  return reqOpts;
 }
 
 function partsToInteractionContent(content: string | Part[]) {
@@ -575,7 +611,11 @@ async function generateContentJsonWithMimeFallback(
     });
     const text = (response.text ?? "").trim();
     if (text) return text;
+    logAiDiagnostic("warn", "json_mime_empty_retrying_plain", { model: activeModel });
   } catch (err) {
+    if (attemptSignal.aborted) {
+      throw err;
+    }
     const status = extractHttpStatus(err);
     const msg = err instanceof Error ? err.message : "";
     const isMimeOrConfig400 =
@@ -584,6 +624,11 @@ async function generateContentJsonWithMimeFallback(
     if (!isMimeOrConfig400) {
       throw err;
     }
+    logAiDiagnostic("warn", "json_mime_400_retrying_plain", { model: activeModel });
+  }
+
+  if (attemptSignal.aborted) {
+    throw new GeminiAdapterError("timeout", "timeout");
   }
 
   // Retry once without responseMimeType if a model returned empty text or rejected JSON mime config
@@ -612,6 +657,7 @@ async function generateTextWithInteractionsOrModelsFallback(
   modelContents: Array<{ role: "model" | "user"; parts: ReturnType<typeof partsToModelContentParts> }>,
   systemInstruction: string | undefined,
   attemptSignal: AbortSignal,
+  attemptTimeoutMs: number,
   opts?: GenerationExecutionOpts,
 ): Promise<string> {
   try {
@@ -622,9 +668,9 @@ async function generateTextWithInteractionsOrModelsFallback(
         input: interactionInput,
         store: false,
       },
-      buildRequestOptions({
+      buildGenerationRequestOptions({
         signal: attemptSignal,
-        ...(opts?.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+        timeoutMs: opts?.timeoutMs ?? attemptTimeoutMs,
       }) as never,
     );
     const extracted = extractTextFromInteraction(interaction).trim();
@@ -635,6 +681,9 @@ async function generateTextWithInteractionsOrModelsFallback(
       return "";
     }
   } catch (err) {
+    if (attemptSignal.aborted) {
+      throw err;
+    }
     const code = classifyAiError(err);
     const status = extractHttpStatus(err);
     const canFallbackToGenerateContent =
@@ -650,6 +699,16 @@ async function generateTextWithInteractionsOrModelsFallback(
     if (!canFallbackToGenerateContent) {
       throw err;
     }
+    logAiDiagnostic("warn", "interactions_fallback_to_models", {
+      op: opts?.operation ?? "text",
+      model: activeModel,
+      code,
+      status: status ?? null,
+    });
+  }
+
+  if (attemptSignal.aborted) {
+    throw new GeminiAdapterError("timeout", "timeout");
   }
 
   const response = await client.models.generateContent({
@@ -723,6 +782,14 @@ export async function runGemini(
           ),
         { ...opts, operation: opts?.operation ?? "runGemini:json" },
       );
+      if (res.ok) {
+        logAiDiagnostic("info", "generation_completed", {
+          op: opts?.operation ?? "runGemini:json",
+          modelUsed: res.modelUsed,
+          usedFallback: res.usedFallback,
+          responseLength: res.value.length,
+        });
+      }
       return res.ok ? { text: res.value, error: null } : { text: "", error: res.code };
     }
 
@@ -739,7 +806,7 @@ export async function runGemini(
     const res = await executeGenerationWithRetryAndFallback(
       primaryModel,
       fallbackModel,
-      (activeModel, attemptSignal) =>
+      (activeModel, attemptSignal, attemptTimeoutMs) =>
         generateTextWithInteractionsOrModelsFallback(
           client,
           activeModel,
@@ -747,10 +814,19 @@ export async function runGemini(
           contents,
           systemInstruction,
           attemptSignal,
+          attemptTimeoutMs,
           opts,
         ),
       { ...opts, operation: opts?.operation ?? "runGemini:text" },
     );
+    if (res.ok) {
+      logAiDiagnostic("info", "generation_completed", {
+        op: opts?.operation ?? "runGemini:text",
+        modelUsed: res.modelUsed,
+        usedFallback: res.usedFallback,
+        responseLength: res.value.length,
+      });
+    }
 
     return res.ok ? { text: res.value, error: null } : { text: "", error: res.code };
   } catch (e) {
@@ -774,7 +850,7 @@ export async function runText(
     const res = await executeGenerationWithRetryAndFallback(
       primaryModel,
       fallbackModel,
-      (activeModel, attemptSignal) =>
+      (activeModel, attemptSignal, attemptTimeoutMs) =>
         generateTextWithInteractionsOrModelsFallback(
           client,
           activeModel,
@@ -782,11 +858,20 @@ export async function runText(
           contents,
           instructions,
           attemptSignal,
+          attemptTimeoutMs,
           opts,
         ),
       { ...opts, operation: opts?.operation ?? "runText" },
     );
 
+    if (res.ok) {
+      logAiDiagnostic("info", "generation_completed", {
+        op: opts?.operation ?? "runText",
+        modelUsed: res.modelUsed,
+        usedFallback: res.usedFallback,
+        responseLength: res.value.length,
+      });
+    }
     return res.ok ? { text: res.value, error: null } : { text: "", error: res.code };
   } catch (e) {
     return { text: "", error: classifyAiError(e) };
@@ -813,7 +898,7 @@ export async function runStructured<T>(
     const res = await executeGenerationWithRetryAndFallback(
       primaryModel,
       fallbackModel,
-      async (activeModel, attemptSignal) => {
+      async (activeModel, attemptSignal, attemptTimeoutMs) => {
         const interaction = await client.interactions.create(
           {
             model: activeModel,
@@ -822,7 +907,10 @@ export async function runStructured<T>(
             response_format: schema,
             store: false,
           },
-          buildRequestOptions({ signal: attemptSignal, ...(opts?.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}) }) as never,
+          buildGenerationRequestOptions({
+            signal: attemptSignal,
+            timeoutMs: opts?.timeoutMs ?? attemptTimeoutMs,
+          }) as never,
         );
         return extractTextFromInteraction(interaction);
       },
@@ -878,7 +966,10 @@ export async function* streamStructuredDeltas(
             store: false,
             stream: true,
           },
-          buildRequestOptions(opts) as never,
+          buildGenerationRequestOptions({
+            ...(opts?.signal ? { signal: opts.signal } : {}),
+            ...(opts?.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+          }) as never,
         );
 
         for await (const event of stream) {
