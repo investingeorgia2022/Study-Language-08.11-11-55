@@ -24,6 +24,54 @@ function setAuthState(next: AuthState) {
   subscribers.forEach((callback) => callback());
 }
 
+export type BrowserSupabaseKeyCheck =
+  | { valid: true; kind: "publishable" | "anon" | "unconfigured" }
+  | { valid: false; kind: "sb_secret" | "service_role" };
+
+function decodeJwtRoleSafely(token: string): string | null {
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[1]) return null;
+
+  try {
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+    const json =
+      typeof atob === "function"
+        ? atob(padded)
+        : Buffer.from(padded, "base64").toString("utf8");
+    const payload = JSON.parse(json) as { role?: unknown };
+    return typeof payload?.role === "string" ? payload.role : null;
+  } catch {
+    return null;
+  }
+}
+
+export function inspectBrowserSupabaseKey(
+  rawKey: string | undefined = import.meta.env[
+    "VITE_SUPABASE_PUBLISHABLE_KEY"
+  ] as string | undefined,
+): BrowserSupabaseKeyCheck {
+  const trimmed = rawKey?.trim() ?? "";
+  if (!trimmed) {
+    return { valid: true, kind: "unconfigured" };
+  }
+
+  if (trimmed.startsWith("sb_secret_")) {
+    return { valid: false, kind: "sb_secret" };
+  }
+
+  if (trimmed.startsWith("sb_publishable_")) {
+    return { valid: true, kind: "publishable" };
+  }
+
+  const role = decodeJwtRoleSafely(trimmed);
+  if (role === "service_role" || role === "supabase_admin") {
+    return { valid: false, kind: "service_role" };
+  }
+
+  return { valid: true, kind: "anon" };
+}
+
 export function startAuth(
   onChange: (event: string) => void,
 ): () => void {
@@ -31,6 +79,13 @@ export function startAuth(
 
   if (!started) {
     started = true;
+
+    const keyCheck = inspectBrowserSupabaseKey();
+    if (!keyCheck.valid) {
+      console.error("[auth] misconfigured browser API key", {
+        kind: keyCheck.kind,
+      });
+    }
 
     supabase.auth.onAuthStateChange((event, session) => {
       const allowedEvents = [

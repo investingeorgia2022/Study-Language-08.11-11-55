@@ -8,8 +8,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
-import { safePath, useAuth } from "@/lib/auth";
+import {
+  inspectBrowserSupabaseKey,
+  safePath,
+  useAuth,
+} from "@/lib/auth";
 import { useT } from "@/lib/i18n";
+
+const MISCONFIGURED_BROWSER_KEY_MSG =
+  "ბრაუზერის გასაღები არასწორია: VITE_SUPABASE_PUBLISHABLE_KEY-ში ჩაწერილია საიდუმლო გასაღები საჯარო publishable/anon გასაღების ნაცვლად.";
 
 const APP_URL = "https://www.linguavision.net";
 
@@ -85,15 +92,38 @@ export const Route = createFileRoute("/auth")({
   component: AuthPage,
 });
 
-export function GoogleButton({ label }: { label: string }) {
+export function GoogleButton({
+  label,
+  misconfiguredMessage,
+  onAuthError,
+}: {
+  label: string;
+  misconfiguredMessage?: string;
+  onAuthError?: (message: string, isFormatted?: boolean) => void;
+}) {
   const [busy, setBusy] = useState(false);
 
   return (
     <button
       type="button"
       disabled={busy}
+      aria-busy={busy}
       onClick={async () => {
         setBusy(true);
+
+        const keyCheck = inspectBrowserSupabaseKey();
+        if (!keyCheck.valid) {
+          const msg =
+            misconfiguredMessage ??
+            "Browser API key misconfigured: replace the secret key in VITE_SUPABASE_PUBLISHABLE_KEY with a public publishable/anon key.";
+          console.error("[auth] blocked google oauth due to secret key", {
+            kind: keyCheck.kind,
+          });
+          onAuthError?.(msg, Boolean(misconfiguredMessage));
+          toast.error(msg);
+          setBusy(false);
+          return;
+        }
 
         try {
           const origin = getAuthRedirectOrigin();
@@ -116,16 +146,18 @@ export function GoogleButton({ label }: { label: string }) {
               message: error.message,
               status: error.status,
             });
+            onAuthError?.(error.message, false);
             toast.error(error.message);
             setBusy(false);
           }
         } catch (error) {
+          const msg =
+            error instanceof Error ? error.message : "Google login failed";
           console.error("[auth] signInWithOAuth threw", {
-            message: error instanceof Error ? error.message : String(error),
+            message: msg,
           });
-          toast.error(
-            error instanceof Error ? error.message : "Google login failed",
-          );
+          onAuthError?.(msg, false);
+          toast.error(msg);
           setBusy(false);
         }
       }}
@@ -173,10 +205,21 @@ function AuthPage() {
   const [sent, setSent] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   const [callbackPending, setCallbackPending] = useState(false);
-  const [callbackError, setCallbackError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    const keyCheck = inspectBrowserSupabaseKey();
+    if (!keyCheck.valid) {
+      const msg = t(MISCONFIGURED_BROWSER_KEY_MSG);
+      console.error("[auth] detected secret key in browser config", {
+        kind: keyCheck.kind,
+      });
+      setAuthError(msg);
+      stripAuthQueryParams(["code", "sb_flow_id", "error", "error_code", "error_description"]);
+      return;
+    }
+
     const search = new URLSearchParams(window.location.search);
     const hash = new URLSearchParams(
       window.location.hash.replace(/^#/, ""),
@@ -191,7 +234,7 @@ function AuthPage() {
     if (urlErr) {
       const msg = t("ვერ მოხერხდა: {m}", { m: urlErr });
       console.error("[auth] oauth redirect error param", { message: urlErr });
-      setCallbackError(msg);
+      setAuthError(msg);
       toast.error(msg);
       stripAuthQueryParams(["error", "error_code", "error_description"]);
       return;
@@ -208,7 +251,7 @@ function AuthPage() {
     });
 
     setCallbackPending(true);
-    setCallbackError(null);
+    setAuthError(null);
 
     const resolveCallback = async () => {
       try {
@@ -226,7 +269,7 @@ function AuthPage() {
               status: initRes.error.status,
               hasVerifier,
             });
-            setCallbackError(msg);
+            setAuthError(msg);
             toast.error(msg);
             stripAuthQueryParams(["code", "sb_flow_id"]);
             setCallbackPending(false);
@@ -243,7 +286,7 @@ function AuthPage() {
             name: error.name,
             message: error.message,
           });
-          setCallbackError(msg);
+          setAuthError(msg);
           toast.error(msg);
           stripAuthQueryParams(["code", "sb_flow_id"]);
           setCallbackPending(false);
@@ -256,7 +299,7 @@ function AuthPage() {
             origin: window.location.origin,
             hasVerifier,
           });
-          setCallbackError(msg);
+          setAuthError(msg);
           toast.error(msg);
           stripAuthQueryParams(["code", "sb_flow_id"]);
           setCallbackPending(false);
@@ -272,7 +315,7 @@ function AuthPage() {
         const rawMsg = err instanceof Error ? err.message : String(err);
         const msg = t("ვერ მოხერხდა: {m}", { m: rawMsg });
         console.error("[auth] callback resolution exception", { message: rawMsg });
-        setCallbackError(msg);
+        setAuthError(msg);
         toast.error(msg);
         stripAuthQueryParams(["code", "sb_flow_id"]);
         setCallbackPending(false);
@@ -310,10 +353,23 @@ function AuthPage() {
   const submit = async () => {
     const cleanEmail = email.trim();
     setBusy(true);
-    setCallbackError(null);
+    setAuthError(null);
+
+    const keyCheck = inspectBrowserSupabaseKey();
+    if (!keyCheck.valid) {
+      const msg = t(MISCONFIGURED_BROWSER_KEY_MSG);
+      console.error("[auth] blocked password auth due to secret key", {
+        kind: keyCheck.kind,
+      });
+      setAuthError(msg);
+      toast.error(msg);
+      setBusy(false);
+      return;
+    }
 
     try {
       const origin = getAuthRedirectOrigin();
+      console.info("[auth] submitting password auth", { mode });
       const r =
         mode === "in"
           ? await supabase.auth.signInWithPassword({
@@ -329,7 +385,15 @@ function AuthPage() {
             });
 
       if (r.error) {
-        toast.error(t("ვერ მოხერხდა: {m}", { m: r.error.message }));
+        const msg = t("ვერ მოხერხდა: {m}", { m: r.error.message });
+        console.error("[auth] password auth error", {
+          mode,
+          name: r.error.name,
+          message: r.error.message,
+          status: r.error.status,
+        });
+        setAuthError(msg);
+        toast.error(msg);
         return;
       }
 
@@ -337,9 +401,13 @@ function AuthPage() {
         setSent(true);
       }
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "შესვლა ვერ მოხერხდა",
-      );
+      const rawMsg =
+        error instanceof Error ? error.message : t("ვერ მოხერხდა. სცადე ხელახლა.");
+      const msg =
+        error instanceof Error ? t("ვერ მოხერხდა: {m}", { m: rawMsg }) : rawMsg;
+      console.error("[auth] password auth threw", { mode, message: rawMsg });
+      setAuthError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
@@ -347,11 +415,25 @@ function AuthPage() {
 
   const forgot = async () => {
     if (!email.trim()) {
-      toast.error(t("ჯერ შეიყვანე ელფოსტა."));
+      const msg = t("ჯერ შეიყვანე ელფოსტა.");
+      setAuthError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    const keyCheck = inspectBrowserSupabaseKey();
+    if (!keyCheck.valid) {
+      const msg = t(MISCONFIGURED_BROWSER_KEY_MSG);
+      console.error("[auth] blocked password reset due to secret key", {
+        kind: keyCheck.kind,
+      });
+      setAuthError(msg);
+      toast.error(msg);
       return;
     }
 
     setBusy(true);
+    setAuthError(null);
 
     try {
       const origin = getAuthRedirectOrigin();
@@ -363,15 +445,26 @@ function AuthPage() {
       );
 
       if (r.error) {
-        toast.error(t("ვერ მოხერხდა: {m}", { m: r.error.message }));
+        const msg = t("ვერ მოხერხდა: {m}", { m: r.error.message });
+        console.error("[auth] resetPasswordForEmail error", {
+          name: r.error.name,
+          message: r.error.message,
+          status: r.error.status,
+        });
+        setAuthError(msg);
+        toast.error(msg);
         return;
       }
 
       setResetSent(true);
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "მოთხოვნა ვერ შესრულდა",
-      );
+      const rawMsg =
+        error instanceof Error ? error.message : t("ვერ მოხერხდა. სცადე ხელახლა.");
+      const msg =
+        error instanceof Error ? t("ვერ მოხერხდა: {m}", { m: rawMsg }) : rawMsg;
+      console.error("[auth] resetPasswordForEmail threw", { message: rawMsg });
+      setAuthError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
@@ -392,12 +485,12 @@ function AuthPage() {
               )}
         </p>
 
-        {callbackError && (
+        {authError && (
           <p
             role="alert"
             className="mt-4 rounded-2xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
           >
-            {callbackError}
+            {authError}
           </p>
         )}
 
@@ -421,6 +514,12 @@ function AuthPage() {
                   mode === "in"
                     ? t("შესვლა Google-ით")
                     : t("რეგისტრაცია Google-ით")
+                }
+                misconfiguredMessage={t(MISCONFIGURED_BROWSER_KEY_MSG)}
+                onAuthError={(message, isFormatted) =>
+                  setAuthError(
+                    isFormatted ? message : t("ვერ მოხერხდა: {m}", { m: message }),
+                  )
                 }
               />
             </div>
@@ -468,11 +567,14 @@ function AuthPage() {
               <Button
                 type="submit"
                 disabled={busy}
+                aria-busy={busy}
                 className="w-full rounded-full bg-gold text-primary-foreground"
               >
-                {mode === "in"
-                  ? t("შესვლა")
-                  : t("ანგარიშის შექმნა")}
+                {busy
+                  ? t("იტვირთება…")
+                  : mode === "in"
+                    ? t("შესვლა")
+                    : t("ანგარიშის შექმნა")}
               </Button>
             </form>
 
@@ -506,6 +608,9 @@ function AuthPage() {
             setMode(mode === "in" ? "up" : "in");
             setSent(false);
             setResetSent(false);
+            if (inspectBrowserSupabaseKey().valid) {
+              setAuthError(null);
+            }
           }}
         >
           {mode === "in"

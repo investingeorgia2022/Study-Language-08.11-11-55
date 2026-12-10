@@ -1942,5 +1942,7 @@ export const EN: Record<string, string> = {
   "ინგლისური (ინგ)": "English (EN)",
   "ებრაული (ებრ)": "Hebrew (HE)",
   "გაკვეთილები": "Lessons",
+  "ბრაუზერის გასაღები არასწორია: VITE_SUPABASE_PUBLISHABLE_KEY-ში ჩაწერილია საიდუმლო გასაღები საჯარო publishable/anon გასაღების ნაცვლად.":
+    "Browser API key misconfigured: VITE_SUPABASE_PUBLISHABLE_KEY contains a secret key instead of the public publishable/anon key.",
 };
 
