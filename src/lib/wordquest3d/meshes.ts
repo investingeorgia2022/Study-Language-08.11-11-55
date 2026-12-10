@@ -391,7 +391,7 @@ export function createLexiFox3D(
     new THREE.Vector2(0.23, 0.56),
     new THREE.Vector2(0.01, 0.58),
   ];
-  const tunicBody = new THREE.Mesh(reg.trackGeo(new THREE.LatheGeometry(tunicProfile, 18)), tunicMat);
+  const tunicBody = new THREE.Mesh(reg.trackGeo(new THREE.LatheGeometry(tunicProfile, 48)), tunicMat);
   tunicBody.castShadow = true;
   tunicBody.receiveShadow = true;
   bodyPivot.add(tunicBody);
@@ -499,7 +499,7 @@ export function createLexiFox3D(
   headPivot.position.set(0, 0.78, 0.04);
   bodyPivot.add(headPivot);
 
-  const cranium = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.32, 20, 16)), furMat);
+  const cranium = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.32, 40, 32)), furMat);
   cranium.scale.set(1.12, 0.96, 1.0);
   cranium.castShadow = true;
   headPivot.add(cranium);
@@ -507,8 +507,8 @@ export function createLexiFox3D(
   // Fine sculpted fur silhouette: a single low-poly tuft mesh is instanced over
   // the cranium surface. This adds a soft, groomed edge in close camera shots
   // without hundreds of individual draw calls or changing the fox proportions.
-  const furTuftGeo = reg.trackGeo(new THREE.ConeGeometry(0.026, 0.105, 5, 1));
-  const furTufts = new THREE.InstancedMesh(furTuftGeo, furMat, 112);
+  const furTuftGeo = reg.trackGeo(new THREE.ConeGeometry(0.018, 0.078, 8, 2));
+  const furTufts = new THREE.InstancedMesh(furTuftGeo, furMat, 320);
   furTufts.name = "LexiHeadGroomedFur";
   furTufts.castShadow = true;
   furTufts.receiveShadow = true;
@@ -516,7 +516,7 @@ export function createLexiFox3D(
   const furNormal = new THREE.Vector3();
   let furIndex = 0;
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-  for (let i = 0; i < 180 && furIndex < 112; i++) {
+  for (let i = 0; i < 520 && furIndex < 320; i++) {
     const yUnit = 1 - (i / 179) * 2;
     const ring = Math.sqrt(Math.max(0, 1 - yUnit * yUnit));
     const theta = goldenAngle * i;
@@ -528,7 +528,7 @@ export function createLexiFox3D(
     furDummy.position.set(xUnit * 0.32, yUnit * 0.32, zUnit * 0.32);
     furDummy.position.addScaledVector(furNormal, 0.026);
     furDummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), furNormal);
-    const tuftScale = 0.72 + ((i * 17) % 7) * 0.075;
+    const tuftScale = 0.62 + ((i * 17) % 9) * 0.065;
     furDummy.scale.set(0.78, tuftScale, 0.78);
     furDummy.updateMatrix();
     furTufts.setMatrixAt(furIndex++, furDummy.matrix);
@@ -621,7 +621,7 @@ export function createLexiFox3D(
     new THREE.Vector2(0.038, 0.36),
     new THREE.Vector2(0.005, 0.42),
   ];
-  const earOuterGeo = reg.trackGeo(new THREE.LatheGeometry(earProfile, 12));
+  const earOuterGeo = reg.trackGeo(new THREE.LatheGeometry(earProfile, 32));
   const makeEar = (side: -1 | 1) => {
     const eg = new THREE.Group();
     eg.position.set(side * 0.21, 0.23, -0.01);
@@ -704,7 +704,7 @@ export function createLexiFox3D(
     new THREE.Vector2(0.22, 0.52),
     new THREE.Vector2(0.14, 0.62),
   ];
-  const tailBody = new THREE.Mesh(reg.trackGeo(new THREE.LatheGeometry(tailOrangeProfile, 14)), furMat);
+  const tailBody = new THREE.Mesh(reg.trackGeo(new THREE.LatheGeometry(tailOrangeProfile, 48)), furMat);
   tailBody.rotation.x = -Math.PI * 0.58;
   tailBody.castShadow = true;
 
@@ -715,11 +715,37 @@ export function createLexiFox3D(
     new THREE.Vector2(0.09, 0.32),
     new THREE.Vector2(0.01, 0.38),
   ];
-  const tailTip = new THREE.Mesh(reg.trackGeo(new THREE.LatheGeometry(tailTipProfile, 14)), creamMat);
+  const tailTip = new THREE.Mesh(reg.trackGeo(new THREE.LatheGeometry(tailTipProfile, 48)), creamMat);
   tailTip.rotation.x = -Math.PI * 0.45;
   tailTip.position.set(0, 0.22, -0.52);
   tailTip.castShadow = true;
   tailPivot.add(tailBody, tailTip);
+
+  // Dense, low-cost directional fur along the tail gives it a soft natural silhouette.
+  // The instances follow the tail pivot, so the existing wag animation remains intact.
+  const tailFurGeo = reg.trackGeo(new THREE.ConeGeometry(0.014, 0.085, 7, 1));
+  const tailFur = new THREE.InstancedMesh(tailFurGeo, furMat, 210);
+  tailFur.name = "LexiTailDirectionalFur";
+  tailFur.castShadow = true;
+  const tailFurDummy = new THREE.Object3D();
+  const tailAxis = new THREE.Vector3(0, 0.42, -0.48);
+  let tailFurIndex = 0;
+  for (let i = 0; i < 420 && tailFurIndex < 210; i++) {
+    const y = -0.02 + (i / 419) * 0.58;
+    const angle = i * 2.399963229728653;
+    const radius = 0.105 + 0.105 * Math.sin((i / 419) * Math.PI);
+    const p = new THREE.Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius - 0.12);
+    const direction = p.clone().sub(tailAxis).normalize();
+    tailFurDummy.position.copy(p).addScaledVector(direction, 0.012);
+    tailFurDummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
+    const length = 0.65 + ((i * 13) % 7) * 0.075;
+    tailFurDummy.scale.set(0.8, length, 0.8);
+    tailFurDummy.updateMatrix();
+    tailFur.setMatrixAt(tailFurIndex++, tailFurDummy.matrix);
+  }
+  tailFur.count = tailFurIndex;
+  tailFur.instanceMatrix.needsUpdate = true;
+  tailPivot.add(tailFur);
 
   // Golden-Cyan Dash Strike Slash Arc VFX (only visible when Lexi strikes!)
   const slashArc = new THREE.Mesh(
