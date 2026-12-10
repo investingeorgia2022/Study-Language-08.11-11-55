@@ -674,32 +674,54 @@ export function createLexiFox3D(
   nose.scale.set(1.15, 0.85, 0.9);
   headPivot.add(nose);
 
-  // Expressive Large Layered Eyes (Upper Lash Curve + Iris + Pupil + Dual Catchlights + Brow)
+  // Expressive layered eyes with sculpted lids, radial iris detail and swept brows.
   const makeEye = (side: -1 | 1) => {
     const eg = new THREE.Group();
     eg.position.set(side * 0.145, 0.055, 0.265);
     eg.rotation.y = side * 0.24;
 
-    const sclera = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.078, 14, 12)), whiteGlossMat);
-    sclera.scale.set(1.02, 1.15, 0.56);
-    const rim = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.072, 0.012, 8, 20, Math.PI * 1.15)), pupilMat);
-    rim.position.z = 0.025;
-    rim.rotation.z = -0.25;
-    const iris = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.062, 12, 10)), irisMat);
-    iris.position.z = 0.022;
-    iris.scale.set(1, 1.12, 0.56);
-    const pupil = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.036, 10, 10)), pupilMat);
-    pupil.position.z = 0.042;
-    const catchlightBig = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.019, 8, 8)), whiteGlossMat);
-    catchlightBig.position.set(-0.02, 0.026, 0.062);
-    const catchlightSmall = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.01, 6, 6)), whiteGlossMat);
-    catchlightSmall.position.set(0.018, -0.018, 0.062);
+    const sclera = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.081, 32, 24)), whiteGlossMat);
+    sclera.scale.set(1.04, 1.16, 0.58);
+    const rim = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.075, 0.010, 12, 36)), creamMat);
+    rim.position.z = 0.018;
+    rim.scale.set(1.0, 1.12, 0.7);
 
-    const brow = new THREE.Mesh(createRoundedBoxGeo(reg, 0.115, 0.026, 0.04, 0.01), darkFurMat);
-    brow.position.set(0, 0.1, 0.022);
-    brow.rotation.z = side * -0.14;
+    const iris = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.061, 28, 22)), irisMat);
+    iris.position.set(0, -0.002, 0.034);
+    iris.scale.set(1.0, 1.12, 0.58);
+    const irisRing = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.049, 0.0045, 8, 32)), goldMat);
+    irisRing.position.set(0, -0.002, 0.058);
+    irisRing.scale.set(1.0, 1.12, 0.45);
+    const pupil = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.034, 24, 18)), pupilMat);
+    pupil.position.set(0, -0.002, 0.064);
+    pupil.scale.set(0.94, 1.12, 0.55);
 
-    eg.add(sclera, rim, iris, pupil, catchlightBig, catchlightSmall, brow);
+    const catchlightBig = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.019, 16, 12)), whiteGlossMat);
+    catchlightBig.position.set(-0.021, 0.026, 0.087);
+    const catchlightSmall = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.009, 12, 10)), whiteGlossMat);
+    catchlightSmall.position.set(0.019, -0.018, 0.087);
+
+    const upperLashCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.078, 0.022, 0.034),
+      new THREE.Vector3(-0.052, 0.073, 0.039),
+      new THREE.Vector3(0, 0.086, 0.041),
+      new THREE.Vector3(0.052, 0.068, 0.039),
+      new THREE.Vector3(0.078, 0.018, 0.032),
+    ]);
+    const upperLash = new THREE.Mesh(reg.trackGeo(new THREE.TubeGeometry(upperLashCurve, 24, 0.009, 8, false)), darkFurMat);
+    upperLash.castShadow = true;
+
+    const browCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.075, 0.115, 0.006),
+      new THREE.Vector3(-0.035, 0.145, 0.018),
+      new THREE.Vector3(0.025, 0.148, 0.018),
+      new THREE.Vector3(0.082, 0.112, 0.004),
+    ]);
+    const brow = new THREE.Mesh(reg.trackGeo(new THREE.TubeGeometry(browCurve, 20, 0.014, 10, false)), darkFurMat);
+    brow.rotation.z = side * -0.08;
+    brow.castShadow = true;
+
+    eg.add(sclera, rim, iris, irisRing, pupil, catchlightBig, catchlightSmall, upperLash, brow);
     headPivot.add(eg);
     return eg;
   };
