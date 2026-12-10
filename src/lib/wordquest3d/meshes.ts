@@ -383,13 +383,16 @@ export function createLexiFox3D(
 
   // Sculpted Flared Adventure Tunic Coat via LatheGeometry (organic waist taper & hem flare!)
   const tunicProfile = [
-    new THREE.Vector2(0.01, 0.12),
-    new THREE.Vector2(0.215, 0.12),
+    // Hem -> waist -> chest -> shoulders -> narrow neck opening.
+    // A broad shoulder line and tapered waist make the torso read as upright anatomy.
+    new THREE.Vector2(0.205, 0.12),
     new THREE.Vector2(0.19, 0.20),
-    new THREE.Vector2(0.19, 0.29),
-    new THREE.Vector2(0.255, 0.48),
-    new THREE.Vector2(0.285, 0.62),
-    new THREE.Vector2(0.01, 0.65),
+    new THREE.Vector2(0.205, 0.31),
+    new THREE.Vector2(0.235, 0.43),
+    new THREE.Vector2(0.285, 0.57),
+    new THREE.Vector2(0.265, 0.66),
+    new THREE.Vector2(0.15, 0.72),
+    new THREE.Vector2(0.01, 0.72),
   ];
   const tunicBody = new THREE.Mesh(reg.trackGeo(new THREE.LatheGeometry(tunicProfile, 48)), tunicMat);
   tunicBody.castShadow = true;
@@ -397,7 +400,7 @@ export function createLexiFox3D(
   bodyPivot.add(tunicBody);
 
   // Gold embroidered lower tunic trim ring
-  const tunicTrim = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.225, 0.018, 8, 22)), goldMat);
+  const tunicTrim = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.215, 0.018, 8, 22)), goldMat);
   tunicTrim.rotation.x = Math.PI / 2;
   tunicTrim.position.y = 0.12;
   bodyPivot.add(tunicTrim);
@@ -675,7 +678,8 @@ export function createLexiFox3D(
     const leg = new THREE.Group();
     // Longer, clearly separated upright legs: the silhouette must read as a
     // two-legged fox adventurer, never as a fox running on all fours.
-    leg.position.set(side * 0.29, 0, 0.105);
+    // Hip-width stance: two vertical legs planted beneath the pelvis.
+    leg.position.set(side * 0.205, 0, 0.105);
     // Separate upper-leg, knee and lower-leg forms make the upright anatomy
     // readable in motion instead of one continuous animal-like hind limb.
     const thigh = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.09, 0.24, 12, 14)), trousersMat);
@@ -710,7 +714,9 @@ export function createLexiFox3D(
 
   // Plush S-Curved Articulated Fluffy Fox Tail (LatheGeometry + Cream Plume Tip)
   const tailPivot = new THREE.Group();
-  tailPivot.position.set(0, 0.09, -0.2);
+  // Keep the oversized plume lifted behind the pelvis; it must never read as a
+  // second pair of ground-contacting legs in the gameplay camera.
+  tailPivot.position.set(0, 0.27, -0.24);
   bodyPivot.add(tailPivot);
 
   const tailOrangeProfile = [
@@ -721,7 +727,7 @@ export function createLexiFox3D(
     new THREE.Vector2(0.14, 0.62),
   ];
   const tailBody = new THREE.Mesh(reg.trackGeo(new THREE.LatheGeometry(tailOrangeProfile, 48)), furMat);
-  tailBody.rotation.x = -Math.PI * 0.58;
+  tailBody.rotation.x = -Math.PI * 0.42;
   tailBody.castShadow = true;
 
   const tailTipProfile = [
@@ -732,8 +738,8 @@ export function createLexiFox3D(
     new THREE.Vector2(0.01, 0.38),
   ];
   const tailTip = new THREE.Mesh(reg.trackGeo(new THREE.LatheGeometry(tailTipProfile, 48)), creamMat);
-  tailTip.rotation.x = -Math.PI * 0.45;
-  tailTip.position.set(0, 0.22, -0.52);
+  tailTip.rotation.x = -Math.PI * 0.34;
+  tailTip.position.set(0, 0.16, -0.48);
   tailTip.castShadow = true;
   tailPivot.add(tailBody, tailTip);
 
@@ -868,10 +874,10 @@ export function animateLexiFox3D(
       targetHeadRoll = Math.sin(elapsed * 0.9) * 0.045;
       break;
     case "walking": {
-      strideFreq = 9.2;
-      const swing = Math.sin(elapsed * strideFreq) * 0.64;
+      strideFreq = 8.2;
+      const swing = Math.sin(elapsed * strideFreq) * 0.42;
       targetBodyY = 0.56 + Math.abs(Math.sin(elapsed * strideFreq)) * 0.055;
-      targetBodyPitch = 0.035;
+      targetBodyPitch = 0.008;
       targetLegLx = swing;
       targetLegRx = -swing;
       targetArmLx = -swing * 0.85;
@@ -881,10 +887,10 @@ export function animateLexiFox3D(
       break;
     }
     case "running": {
-      strideFreq = 14.5;
-      const swing = Math.sin(elapsed * strideFreq) * 0.94;
+      strideFreq = 12.8;
+      const swing = Math.sin(elapsed * strideFreq) * 0.62;
       targetBodyY = 0.58 + Math.abs(Math.sin(elapsed * strideFreq)) * 0.095;
-      targetBodyPitch = 0.075;
+      targetBodyPitch = 0.025;
       targetLegLx = swing;
       targetLegRx = -swing;
       targetArmLx = -swing * 0.9;
