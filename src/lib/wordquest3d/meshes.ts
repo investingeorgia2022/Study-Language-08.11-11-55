@@ -966,11 +966,27 @@ export function animateLexiFox3D(
     rig.furMat.emissiveIntensity = 0;
   }
 
-  // Pendant pulse & natural blink
-  const blinkWave = elapsed % 4.2;
-  const eyeScaleY = blinkWave > 4.08 ? 0.14 : 1;
+  // Pendant pulse, soft double-blinks, and tiny living eye movements.
+  // A smooth envelope avoids the mechanical snap of a binary blink.
+  const blinkWave = elapsed % 4.35;
+  const blinkPulse = (start: number, duration: number) => {
+    const t = (blinkWave - start) / duration;
+    if (t <= 0 || t >= 1) return 0;
+    return Math.sin(Math.PI * t) ** 1.7;
+  };
+  const blinkAmount = Math.max(
+    blinkPulse(3.98, 0.22),
+    blinkPulse(4.23, 0.12) * 0.72,
+  );
+  const eyeScaleY = 1 - blinkAmount * 0.91;
   rig.eyeL.scale.y = eyeScaleY;
   rig.eyeR.scale.y = eyeScaleY;
+  const gazeX = Math.sin(elapsed * 0.72) * 0.012;
+  const gazeY = Math.sin(elapsed * 0.51 + 0.8) * 0.009;
+  rig.eyeL.rotation.x = gazeY;
+  rig.eyeR.rotation.x = gazeY * 0.92;
+  rig.eyeL.rotation.z = gazeX;
+  rig.eyeR.rotation.z = gazeX * 0.82;
   rig.pendantCore.rotation.y = elapsed * 2.1;
 
   let targetBodyY = 0.56;
