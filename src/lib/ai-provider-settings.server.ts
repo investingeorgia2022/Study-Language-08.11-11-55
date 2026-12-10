@@ -16,15 +16,18 @@ import { createClient } from "@supabase/supabase-js";
 import type { Json } from "@/integrations/supabase/types";
 import {
   DEFAULT_GENERATION_MODEL,
+  DEFAULT_OPENAI_GENERATION_MODEL,
   DEFAULT_TRANSCRIPTION_MODEL,
   resolveGenerationFallbackModel,
   type AccessibleGeminiModel,
+  type AccessibleOpenAiModel,
   type AiAuthProbeResult,
   type AiConnectionTestResult,
   type AiCredentialSource,
   type AiDiagnosticStatus,
   type AiModelProbeResult,
   type AiPersistenceStatus,
+  type AiProviderId,
   type AiProviderSettingsView,
 } from "./ai-provider-settings";
 
@@ -42,6 +45,20 @@ export type StoredGenerationProbe = AiModelProbeResult & {
   fallback?: AiModelProbeResult | null;
 };
 
+export type StoredOpenAiMeta = {
+  activeProvider?: AiProviderId;
+  openaiKeyHint?: string | null;
+  openaiKeyUpdatedAt?: string | null;
+  openaiModel?: string;
+  openaiFallbackToGemini?: boolean;
+  lastOpenaiTest?: {
+    status: AiDiagnosticStatus | null;
+    testedAt: string | null;
+    message: string | null;
+    generation: AiModelProbeResult | null;
+  };
+};
+
 export type StoredAiProviderRecord = {
   encryptedApiKey: string | null;
   keyHint: string | null;
@@ -53,6 +70,7 @@ export type StoredAiProviderRecord = {
   lastTestMessage: string | null;
   lastGenerationTest: StoredGenerationProbe | null;
   lastTranscriptionTest: AiModelProbeResult | null;
+  openaiMeta?: StoredOpenAiMeta | null;
   updatedBy: string | null;
   updatedAt: string;
 };
@@ -103,6 +121,7 @@ export type AiSettingsServerDeps = {
   insertAdminRow?: (userId: string, note: string) => Promise<boolean>;
   bootstrapSecret?: string;
   createGeminiClient?: (apiKey: string, apiVersion: "v1" | "v1beta") => GeminiProbeClient;
+  fetchOpenAi?: typeof fetch;
   fallbackModel?: string;
   retryBaseDelayMs?: number;
   now?: () => Date;
@@ -176,9 +195,61 @@ export function redactSensitiveText(raw: string, knownSecrets: string[] = []): s
     }
   }
   out = out.replace(/AIza[0-9A-Za-z_-]{8,}/g, "[REDACTED_KEY]");
+  out = out.replace(/sk-(?:proj-|svcacct-)?[0-9A-Za-z_-]{8,}/g, "[REDACTED_KEY]");
   out = out.replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]");
   out = out.replace(/([?&]key=)[^&\s]+/gi, "$1[REDACTED]");
   return out.replace(/\s+/g, " ").trim().slice(0, 320);
+}
+
+type DecryptedCredentialBundle = {
+  geminiApiKey: string;
+  openaiApiKey: string;
+};
+
+export function encryptCredentialBundle(
+  bundle: { geminiApiKey?: string | null; openaiApiKey?: string | null },
+  encryptionSecret: string,
+): string | null {
+  const gemini = (bundle.geminiApiKey ?? "").trim();
+  const openai = (bundle.openaiApiKey ?? "").trim();
+  if (!gemini && !openai) {
+    return null;
+  }
+  if (!openai) {
+    return encryptApiKey(gemini, encryptionSecret);
+  }
+  return encryptApiKey(
+    JSON.stringify({
+      __lv_bundle: 2,
+      geminiApiKey: gemini || null,
+      openaiApiKey: openai,
+    }),
+    encryptionSecret,
+  );
+}
+
+export function decryptCredentialBundle(
+  payload: string | null | undefined,
+  encryptionSecret: string,
+): DecryptedCredentialBundle {
+  if (!payload) {
+    return { geminiApiKey: "", openaiApiKey: "" };
+  }
+  const decrypted = decryptApiKey(payload, encryptionSecret);
+  if (decrypted.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(decrypted) as Record<string, unknown>;
+      if (parsed && parsed["__lv_bundle"] === 2) {
+        return {
+          geminiApiKey: typeof parsed["geminiApiKey"] === "string" ? parsed["geminiApiKey"].trim() : "",
+          openaiApiKey: typeof parsed["openaiApiKey"] === "string" ? parsed["openaiApiKey"].trim() : "",
+        };
+      }
+    } catch {
+      // Fall through and treat as raw Gemini key
+    }
+  }
+  return { geminiApiKey: decrypted, openaiApiKey: "" };
 }
 
 // ---- Runtime Cache & Store Override ----
@@ -198,15 +269,39 @@ export type RuntimeGeminiConfigResult =
       message: string;
     };
 
+export type RuntimeAiConfigResult =
+  | {
+      ok: true;
+      activeProvider: AiProviderId;
+      gemini: {
+        apiKey: string;
+        generationModel: string;
+        generationFallbackModel: string;
+        transcriptionModel: string;
+        source: AiCredentialSource;
+      };
+      openai: {
+        apiKey: string;
+        model: string;
+        fallbackToGemini: boolean;
+        source: AiCredentialSource;
+      };
+    }
+  | {
+      ok: false;
+      error: "configuration_error" | "persistence_unavailable";
+      message: string;
+    };
+
 let storeOverrideForTests: AiProviderStoreAdapter | null = null;
-let runtimeCache: {
+let runtimeAiCache: {
   expiresAt: number;
   envSignature: string;
-  config: Extract<RuntimeGeminiConfigResult, { ok: true }>;
+  config: Extract<RuntimeAiConfigResult, { ok: true }>;
 } | null = null;
 
 export function invalidateRuntimeGeminiConfigCache(): void {
-  runtimeCache = null;
+  runtimeAiCache = null;
 }
 
 export function setAiProviderStoreOverrideForTests(adapter: AiProviderStoreAdapter | null): void {
@@ -248,6 +343,54 @@ function parseStoredGenerationProbe(raw: unknown): StoredGenerationProbe | null 
   const obj = raw as Record<string, unknown>;
   const fallback = parseModelProbe(obj["fallback"]);
   return fallback ? { ...primary, fallback } : primary;
+}
+
+function parseOpenAiMeta(raw: unknown): StoredOpenAiMeta | null {
+  if (!raw || typeof raw !== "object") return null;
+  const root = raw as Record<string, unknown>;
+  const meta =
+    root["__openaiMeta"] && typeof root["__openaiMeta"] === "object"
+      ? (root["__openaiMeta"] as Record<string, unknown>)
+      : null;
+  if (!meta) return null;
+
+  const out: StoredOpenAiMeta = {};
+  if (meta["activeProvider"] === "google_gemini" || meta["activeProvider"] === "openai") {
+    out.activeProvider = meta["activeProvider"];
+  }
+  if (typeof meta["openaiKeyHint"] === "string" || meta["openaiKeyHint"] === null) {
+    out.openaiKeyHint = meta["openaiKeyHint"] as string | null;
+  }
+  if (typeof meta["openaiKeyUpdatedAt"] === "string" || meta["openaiKeyUpdatedAt"] === null) {
+    out.openaiKeyUpdatedAt = meta["openaiKeyUpdatedAt"] as string | null;
+  }
+  if (typeof meta["openaiModel"] === "string" && meta["openaiModel"].trim()) {
+    out.openaiModel = meta["openaiModel"].trim();
+  }
+  if (typeof meta["openaiFallbackToGemini"] === "boolean") {
+    out.openaiFallbackToGemini = meta["openaiFallbackToGemini"];
+  }
+  if (meta["lastOpenaiTest"] && typeof meta["lastOpenaiTest"] === "object") {
+    const t = meta["lastOpenaiTest"] as Record<string, unknown>;
+    out.lastOpenaiTest = {
+      status: typeof t["status"] === "string" ? (t["status"] as AiDiagnosticStatus) : null,
+      testedAt: typeof t["testedAt"] === "string" ? t["testedAt"] : null,
+      message: typeof t["message"] === "string" ? t["message"] : null,
+      generation: parseModelProbe(t["generation"]),
+    };
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function serializeGenerationProbeWithOpenAiMeta(
+  probe: StoredGenerationProbe | null,
+  openaiMeta: StoredOpenAiMeta | null | undefined,
+): Json | null {
+  const hasMeta = Boolean(openaiMeta && Object.keys(openaiMeta).length > 0);
+  if (!probe && !hasMeta) return null;
+  if (probe && !hasMeta) return probe as unknown as Json;
+  if (!probe && hasMeta) return { __openaiMeta: openaiMeta } as unknown as Json;
+  return { ...probe, __openaiMeta: openaiMeta } as unknown as Json;
 }
 
 function createDefaultStoreAdapter(encryptionSecretOverride?: string): AiProviderStoreAdapter {
@@ -292,6 +435,7 @@ function createDefaultStoreAdapter(encryptionSecretOverride?: string): AiProvide
         lastTestMessage: data.last_test_message,
         lastGenerationTest: parseStoredGenerationProbe(data.last_generation_test),
         lastTranscriptionTest: parseModelProbe(data.last_transcription_test),
+        openaiMeta: parseOpenAiMeta(data.last_generation_test),
         updatedBy: data.updated_by,
         updatedAt: data.updated_at,
       };
@@ -310,7 +454,10 @@ function createDefaultStoreAdapter(encryptionSecretOverride?: string): AiProvide
           last_test_status: record.lastTestStatus,
           last_test_at: record.lastTestAt,
           last_test_message: record.lastTestMessage,
-          last_generation_test: record.lastGenerationTest as unknown as Json,
+          last_generation_test: serializeGenerationProbeWithOpenAiMeta(
+            record.lastGenerationTest,
+            record.openaiMeta,
+          ),
           last_transcription_test: record.lastTranscriptionTest as unknown as Json,
           updated_by: record.updatedBy,
           updated_at: record.updatedAt,
@@ -334,27 +481,30 @@ export function getPersistenceStatus(deps?: AiSettingsServerDeps): AiPersistence
   };
 }
 
-// ---- Runtime Gemini Resolution (called by src/lib/ai.server.ts) ----
+// ---- Runtime AI Resolution (called by src/lib/ai.server.ts) ----
 
-export async function resolveRuntimeGeminiConfig(
+export async function resolveRuntimeAiConfig(
   deps?: AiSettingsServerDeps,
-): Promise<RuntimeGeminiConfigResult> {
-  const envKey = process.env["GEMINI_API_KEY"]?.trim() ?? "";
-  const envGenModel = process.env["GEMINI_MODEL"]?.trim() || DEFAULT_GENERATION_MODEL;
-  const envFallbackModel = process.env["GEMINI_FALLBACK_MODEL"]?.trim() ?? "";
-  const envTranscribeModel = process.env["GEMINI_TRANSCRIBE_MODEL"]?.trim() || DEFAULT_TRANSCRIPTION_MODEL;
-  const envSignature = `${envGenModel}|${envFallbackModel}|${envTranscribeModel}|${envKey ? "1" : "0"}`;
+): Promise<RuntimeAiConfigResult> {
+  const envGeminiKey = process.env["GEMINI_API_KEY"]?.trim() ?? "";
+  const envGeminiModel = process.env["GEMINI_MODEL"]?.trim() || DEFAULT_GENERATION_MODEL;
+  const envGeminiFallback = process.env["GEMINI_FALLBACK_MODEL"]?.trim() ?? "";
+  const envGeminiTranscribe = process.env["GEMINI_TRANSCRIBE_MODEL"]?.trim() || DEFAULT_TRANSCRIPTION_MODEL;
+  const envOpenAiKey = process.env["OPENAI_API_KEY"]?.trim() ?? "";
+  const envOpenAiModel = process.env["OPENAI_MODEL"]?.trim() || DEFAULT_OPENAI_GENERATION_MODEL;
+  const envProvider = process.env["AI_PROVIDER"]?.trim().toLowerCase() === "openai" ? "openai" : "google_gemini";
+  const envSignature = `${envProvider}|${envGeminiModel}|${envGeminiFallback}|${envGeminiTranscribe}|${envGeminiKey ? "1" : "0"}|${envOpenAiModel}|${envOpenAiKey ? "1" : "0"}`;
 
   const nowMs = Date.now();
   if (
     !deps?.store &&
     !deps?.encryptionSecret &&
     !deps?.fallbackModel &&
-    runtimeCache &&
-    runtimeCache.expiresAt > nowMs &&
-    runtimeCache.envSignature === envSignature
+    runtimeAiCache &&
+    runtimeAiCache.expiresAt > nowMs &&
+    runtimeAiCache.envSignature === envSignature
   ) {
-    return runtimeCache.config;
+    return runtimeAiCache.config;
   }
 
   const store = deps?.store ?? createDefaultStoreAdapter(deps?.encryptionSecret);
@@ -365,7 +515,7 @@ export async function resolveRuntimeGeminiConfig(
       Boolean(process.env["SUPABASE_SERVICE_ROLE_KEY"]?.trim());
 
     if (dbConfiguredOrExpected) {
-      runtimeCache = null;
+      runtimeAiCache = null;
       const missing = store.missingConfig();
       return {
         ok: false,
@@ -375,19 +525,28 @@ export async function resolveRuntimeGeminiConfig(
     }
 
     const generationFallbackModel = resolveGenerationFallbackModel(
-      envGenModel,
+      envGeminiModel,
       deps?.fallbackModel ?? process.env["GEMINI_FALLBACK_MODEL"],
     );
-    const resolved: Extract<RuntimeGeminiConfigResult, { ok: true }> = {
+    const resolved: Extract<RuntimeAiConfigResult, { ok: true }> = {
       ok: true,
-      apiKey: envKey,
-      generationModel: envGenModel,
-      generationFallbackModel,
-      transcriptionModel: envTranscribeModel,
-      source: envKey ? "environment_secret" : "none",
+      activeProvider: envProvider,
+      gemini: {
+        apiKey: envGeminiKey,
+        generationModel: envGeminiModel,
+        generationFallbackModel,
+        transcriptionModel: envGeminiTranscribe,
+        source: envGeminiKey ? "environment_secret" : "none",
+      },
+      openai: {
+        apiKey: envOpenAiKey,
+        model: envOpenAiModel,
+        fallbackToGemini: true,
+        source: envOpenAiKey ? "environment_secret" : "none",
+      },
     };
     if (!deps?.store && !deps?.encryptionSecret && !deps?.fallbackModel) {
-      runtimeCache = { expiresAt: nowMs + RUNTIME_CACHE_TTL_MS, envSignature, config: resolved };
+      runtimeAiCache = { expiresAt: nowMs + RUNTIME_CACHE_TTL_MS, envSignature, config: resolved };
     }
     return resolved;
   }
@@ -396,7 +555,7 @@ export async function resolveRuntimeGeminiConfig(
   try {
     record = await store.load();
   } catch (err) {
-    runtimeCache = null;
+    runtimeAiCache = null;
     console.error(
       "AI provider settings database unavailable during runtime resolution",
       err instanceof Error ? err.name : "error",
@@ -408,19 +567,24 @@ export async function resolveRuntimeGeminiConfig(
     };
   }
 
-  const generationModel = record?.generationModel?.trim() || envGenModel;
-  const transcriptionModel = record?.transcriptionModel?.trim() || envTranscribeModel;
+  const generationModel = record?.generationModel?.trim() || envGeminiModel;
+  const transcriptionModel = record?.transcriptionModel?.trim() || envGeminiTranscribe;
+  const openaiModel = record?.openaiMeta?.openaiModel?.trim() || envOpenAiModel;
+  const openaiFallbackToGemini = record?.openaiMeta?.openaiFallbackToGemini ?? true;
+  const activeProvider: AiProviderId = record?.openaiMeta?.activeProvider ?? envProvider;
 
-  let apiKey = envKey;
-  let source: AiCredentialSource = envKey ? "environment_secret" : "none";
+  let geminiApiKey = envGeminiKey;
+  let geminiSource: AiCredentialSource = envGeminiKey ? "environment_secret" : "none";
+  let openaiApiKey = envOpenAiKey;
+  let openaiSource: AiCredentialSource = envOpenAiKey ? "environment_secret" : "none";
 
   if (record?.encryptedApiKey) {
     const encSecret = getEncryptionSecret(deps?.encryptionSecret);
-    let decrypted = "";
+    let bundle: DecryptedCredentialBundle;
     try {
-      decrypted = decryptApiKey(record.encryptedApiKey, encSecret);
+      bundle = decryptCredentialBundle(record.encryptedApiKey, encSecret);
     } catch (err) {
-      runtimeCache = null;
+      runtimeAiCache = null;
       console.error(
         "Failed to decrypt stored AI provider credential",
         err instanceof Error ? err.name : "error",
@@ -432,16 +596,22 @@ export async function resolveRuntimeGeminiConfig(
           "Stored encrypted AI provider credential could not be decrypted; check AI_SETTINGS_ENCRYPTION_KEY or re-save the key in Settings.",
       };
     }
-    if (!decrypted) {
-      runtimeCache = null;
+    if (!bundle.geminiApiKey && !bundle.openaiApiKey) {
+      runtimeAiCache = null;
       return {
         ok: false,
         error: "configuration_error",
         message: "Stored encrypted AI provider credential decrypted to an empty value.",
       };
     }
-    apiKey = decrypted;
-    source = "encrypted_store";
+    if (bundle.geminiApiKey) {
+      geminiApiKey = bundle.geminiApiKey;
+      geminiSource = "encrypted_store";
+    }
+    if (bundle.openaiApiKey) {
+      openaiApiKey = bundle.openaiApiKey;
+      openaiSource = "encrypted_store";
+    }
   }
 
   const generationFallbackModel = resolveGenerationFallbackModel(
@@ -449,22 +619,46 @@ export async function resolveRuntimeGeminiConfig(
     deps?.fallbackModel ?? process.env["GEMINI_FALLBACK_MODEL"],
   );
 
-  const resolved: Extract<RuntimeGeminiConfigResult, { ok: true }> = {
+  const resolved: Extract<RuntimeAiConfigResult, { ok: true }> = {
     ok: true,
-    apiKey,
-    generationModel,
-    generationFallbackModel,
-    transcriptionModel,
-    source,
+    activeProvider,
+    gemini: {
+      apiKey: geminiApiKey,
+      generationModel,
+      generationFallbackModel,
+      transcriptionModel,
+      source: geminiSource,
+    },
+    openai: {
+      apiKey: openaiApiKey,
+      model: openaiModel,
+      fallbackToGemini: openaiFallbackToGemini,
+      source: openaiSource,
+    },
   };
   if (!deps?.store && !deps?.encryptionSecret && !deps?.fallbackModel) {
-    runtimeCache = {
+    runtimeAiCache = {
       expiresAt: nowMs + RUNTIME_CACHE_TTL_MS,
       envSignature,
       config: resolved,
     };
   }
   return resolved;
+}
+
+export async function resolveRuntimeGeminiConfig(
+  deps?: AiSettingsServerDeps,
+): Promise<RuntimeGeminiConfigResult> {
+  const res = await resolveRuntimeAiConfig(deps);
+  if (!res.ok) return res;
+  return {
+    ok: true,
+    apiKey: res.gemini.apiKey,
+    generationModel: res.gemini.generationModel,
+    generationFallbackModel: res.gemini.generationFallbackModel,
+    transcriptionModel: res.gemini.transcriptionModel,
+    source: res.gemini.source,
+  };
 }
 
 // ---- Server-Side Authentication & Admin Authorization ----
@@ -706,7 +900,7 @@ export type AdminAuthResult =
       bootstrapAvailable?: boolean;
     };
 
-async function authenticateBearerRequest(
+export async function authenticateBearerRequest(
   request: Request,
   deps?: AiSettingsServerDeps,
 ): Promise<
@@ -1383,6 +1577,283 @@ export async function probeTranscriptionModel(
   }
 }
 
+// ---- OpenAI Diagnostic Classification, Discovery & Probing ----
+
+export function classifyOpenAiDiagnosticsError(
+  err: unknown,
+  knownSecrets: string[] = [],
+): { status: AiDiagnosticStatus; message: string } {
+  if (err instanceof Error) {
+    if (err.name === "AbortError" || err.name === "TimeoutError" || /timed?\s*out|abort/i.test(err.message)) {
+      return { status: "timeout", message: "The OpenAI request timed out before completing." };
+    }
+  }
+
+  const obj = err && typeof err === "object" ? (err as Record<string, unknown>) : null;
+  const httpStatus =
+    typeof obj?.["status"] === "number"
+      ? obj["status"]
+      : typeof obj?.["statusCode"] === "number"
+        ? obj["statusCode"]
+        : typeof obj?.["httpStatus"] === "number"
+          ? obj["httpStatus"]
+          : undefined;
+  const code = typeof obj?.["code"] === "string" ? obj["code"] : "";
+  const rawMessage =
+    err instanceof Error
+      ? err.message
+      : typeof obj?.["message"] === "string"
+        ? obj["message"]
+        : "";
+  const combined = `${code}\n${rawMessage}`;
+
+  if (
+    httpStatus === 401 ||
+    code === "invalid_api_key" ||
+    /incorrect api key|invalid api key|invalid_api_key|authentication/i.test(combined)
+  ) {
+    return {
+      status: "invalid_credentials",
+      message: "The OpenAI API key was rejected as invalid.",
+    };
+  }
+
+  if (httpStatus === 403 || code === "insufficient_permissions" || /forbidden|permission|not allowed/i.test(combined)) {
+    return {
+      status: "permission_denied",
+      message: "Permission denied for this OpenAI API key or organization.",
+    };
+  }
+
+  if (httpStatus === 404 || code === "model_not_found" || /model.*does not exist|model_not_found/i.test(combined)) {
+    return {
+      status: "model_not_found",
+      message: "The configured OpenAI model was not found or is not accessible to this API key.",
+    };
+  }
+
+  if (httpStatus === 429 || code === "rate_limit_exceeded" || code === "insufficient_quota" || /rate.?limit|quota/i.test(combined)) {
+    return {
+      status: "rate_limited",
+      message: "OpenAI rate limit or quota exceeded for this key.",
+    };
+  }
+
+  if (httpStatus === 408 || httpStatus === 504 || /timed?\s*out/i.test(combined)) {
+    return {
+      status: "timeout",
+      message: "The OpenAI request timed out.",
+    };
+  }
+
+  const safeSnippet = redactSensitiveText(rawMessage, knownSecrets);
+  return {
+    status: "provider_unavailable",
+    message: safeSnippet
+      ? `OpenAI provider error: ${safeSnippet}`
+      : "OpenAI provider is currently unavailable.",
+  };
+}
+
+function isSuitableOpenAiChatModel(id: string): boolean {
+  const lower = id.toLowerCase();
+  if (
+    lower.includes("embedding") ||
+    lower.includes("whisper") ||
+    lower.includes("dall-e") ||
+    lower.includes("tts") ||
+    lower.includes("moderation") ||
+    lower.includes("sora") ||
+    lower.includes("realtime") ||
+    lower.includes("transcribe") ||
+    lower.includes("-audio") ||
+    lower.includes("babbage") ||
+    lower.includes("davinci")
+  ) {
+    return false;
+  }
+  return (
+    lower.startsWith("gpt-") ||
+    lower.startsWith("chatgpt-") ||
+    /^o[1-9](?:-|$)/.test(lower) ||
+    lower.startsWith("ft:")
+  );
+}
+
+export async function listAccessibleOpenAiModels(
+  apiKey: string,
+  deps?: AiSettingsServerDeps,
+): Promise<
+  | { ok: true; testedAt: string; models: AccessibleOpenAiModel[] }
+  | { ok: false; status: AiDiagnosticStatus; testedAt: string; message: string; models: [] }
+> {
+  const testedAt = (deps?.now?.() ?? new Date()).toISOString();
+  const cleanKey = apiKey.trim();
+  if (!cleanKey) {
+    return {
+      ok: false,
+      status: "missing_credentials",
+      testedAt,
+      message: "No OpenAI API key is configured.",
+      models: [],
+    };
+  }
+
+  const fetcher = deps?.fetchOpenAi ?? fetch;
+  const abortCtrl = new AbortController();
+  try {
+    const res = await withTimeout(
+      fetcher("https://api.openai.com/v1/models", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${cleanKey}` },
+        signal: abortCtrl.signal,
+      }),
+      PROBE_TIMEOUT_MS,
+      abortCtrl,
+    );
+
+    const payload = (await res.json().catch(() => ({}))) as {
+      data?: Array<{ id?: string; owned_by?: string; created?: number }>;
+      error?: { code?: string; message?: string };
+    };
+    if (!res.ok) {
+      const classified = classifyOpenAiDiagnosticsError(
+        {
+          status: res.status,
+          code: payload.error?.code,
+          message: payload.error?.message || `HTTP ${res.status}`,
+        },
+        [cleanKey],
+      );
+      return {
+        ok: false,
+        status: classified.status,
+        testedAt,
+        message: classified.message,
+        models: [],
+      };
+    }
+
+    const rawList = Array.isArray(payload.data) ? payload.data : [];
+    const models: AccessibleOpenAiModel[] = rawList
+      .filter((m): m is { id: string; owned_by?: string; created?: number } => Boolean(m?.id && isSuitableOpenAiChatModel(m.id)))
+      .map((m) => ({
+        id: m.id.trim(),
+        ownedBy: (m.owned_by || "openai").trim(),
+        ...(typeof m.created === "number" ? { created: m.created } : {}),
+      }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+
+    return { ok: true, testedAt, models };
+  } catch (err) {
+    const classified = classifyOpenAiDiagnosticsError(err, [cleanKey]);
+    return {
+      ok: false,
+      status: classified.status,
+      testedAt,
+      message: classified.message,
+      models: [],
+    };
+  }
+}
+
+export async function probeOpenAiAuth(
+  apiKey: string,
+  deps?: AiSettingsServerDeps,
+): Promise<AiAuthProbeResult> {
+  const listed = await listAccessibleOpenAiModels(apiKey, deps);
+  if (!listed.ok) {
+    return {
+      status: listed.status,
+      testedAt: listed.testedAt,
+      message: listed.message,
+    };
+  }
+  return {
+    status: "connected",
+    testedAt: listed.testedAt,
+    message: "API key authenticated with OpenAI.",
+  };
+}
+
+export async function probeOpenAiGenerationModel(
+  apiKey: string,
+  model: string,
+  deps?: AiSettingsServerDeps,
+): Promise<AiModelProbeResult> {
+  const testedAt = (deps?.now?.() ?? new Date()).toISOString();
+  const cleanKey = apiKey.trim();
+  const cleanModel = model.trim() || DEFAULT_OPENAI_GENERATION_MODEL;
+  if (!cleanKey) {
+    return {
+      status: "missing_credentials",
+      model: cleanModel,
+      testedAt,
+      message: "No OpenAI API key is configured.",
+    };
+  }
+
+  const fetcher = deps?.fetchOpenAi ?? fetch;
+  const usesMaxCompletionTokens = /^(?:o[1-9]|gpt-5)/i.test(cleanModel);
+  const abortCtrl = new AbortController();
+
+  try {
+    const res = await withTimeout(
+      fetcher("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${cleanKey}`,
+        },
+        body: JSON.stringify({
+          model: cleanModel,
+          messages: [{ role: "user", content: "Reply with OK." }],
+          ...(usesMaxCompletionTokens ? { max_completion_tokens: 32 } : { max_tokens: 16 }),
+        }),
+        signal: abortCtrl.signal,
+      }),
+      GENERATION_PROBE_TIMEOUT_MS,
+      abortCtrl,
+    );
+
+    const payload = (await res.json().catch(() => ({}))) as {
+      choices?: Array<{ message?: { content?: string | null } }>;
+      error?: { code?: string; message?: string };
+    };
+    if (!res.ok) {
+      const classified = classifyOpenAiDiagnosticsError(
+        {
+          status: res.status,
+          code: payload.error?.code,
+          message: payload.error?.message || `HTTP ${res.status}`,
+        },
+        [cleanKey],
+      );
+      return {
+        status: classified.status,
+        model: cleanModel,
+        testedAt: (deps?.now?.() ?? new Date()).toISOString(),
+        message: classified.message,
+      };
+    }
+
+    return {
+      status: "connected",
+      model: cleanModel,
+      testedAt: (deps?.now?.() ?? new Date()).toISOString(),
+      message: `OpenAI model "${cleanModel}" responded to a live request.`,
+    };
+  } catch (err) {
+    const classified = classifyOpenAiDiagnosticsError(err, [cleanKey]);
+    return {
+      status: classified.status,
+      model: cleanModel,
+      testedAt: (deps?.now?.() ?? new Date()).toISOString(),
+      message: classified.message,
+    };
+  }
+}
+
 // ---- Admin Settings Service Operations ----
 
 export async function getAdminAiProviderSettingsView(
@@ -1399,18 +1870,50 @@ export async function getAdminAiProviderSettingsView(
     }
   }
 
-  const envKey = process.env["GEMINI_API_KEY"]?.trim() ?? "";
-  const hasStoredKey = Boolean(record?.encryptedApiKey);
-  const hasEnvKey = Boolean(envKey);
+  const envGeminiKey = process.env["GEMINI_API_KEY"]?.trim() ?? "";
+  const envOpenAiKey = process.env["OPENAI_API_KEY"]?.trim() ?? "";
+  const envOpenAiModel = process.env["OPENAI_MODEL"]?.trim() || DEFAULT_OPENAI_GENERATION_MODEL;
+  const envActiveProvider: AiProviderId =
+    process.env["AI_PROVIDER"]?.trim().toLowerCase() === "openai" ? "openai" : "google_gemini";
 
+  // Check Gemini key availability (keyHint reflects stored Gemini key when bundle is used, or raw legacy record)
+  let hasStoredGeminiKey = false;
+  let hasStoredOpenAiKey = Boolean(record?.openaiMeta?.openaiKeyHint);
+  if (record?.encryptedApiKey) {
+    const encSecret = getEncryptionSecret(deps?.encryptionSecret);
+    if (isValidEncryptionSecret(encSecret)) {
+      try {
+        const bundle = decryptCredentialBundle(record.encryptedApiKey, encSecret);
+        hasStoredGeminiKey = Boolean(bundle.geminiApiKey);
+        hasStoredOpenAiKey = Boolean(bundle.openaiApiKey);
+      } catch {
+        hasStoredGeminiKey = Boolean(record.keyHint);
+      }
+    } else {
+      hasStoredGeminiKey = Boolean(record.keyHint);
+    }
+  }
+
+  const hasEnvKey = Boolean(envGeminiKey);
   let credentialSource: AiCredentialSource = "none";
   let maskedKey: string | null = null;
-  if (hasStoredKey) {
+  if (hasStoredGeminiKey) {
     credentialSource = "encrypted_store";
     maskedKey = record?.keyHint || "••••••••";
   } else if (hasEnvKey) {
     credentialSource = "environment_secret";
-    maskedKey = maskApiKey(envKey);
+    maskedKey = maskApiKey(envGeminiKey);
+  }
+
+  const hasEnvOpenAiKey = Boolean(envOpenAiKey);
+  let openAiCredentialSource: AiCredentialSource = "none";
+  let openAiMaskedKey: string | null = null;
+  if (hasStoredOpenAiKey) {
+    openAiCredentialSource = "encrypted_store";
+    openAiMaskedKey = record?.openaiMeta?.openaiKeyHint || "••••••••";
+  } else if (hasEnvOpenAiKey) {
+    openAiCredentialSource = "environment_secret";
+    openAiMaskedKey = maskApiKey(envOpenAiKey);
   }
 
   const generationModel =
@@ -1438,14 +1941,17 @@ export async function getAdminAiProviderSettingsView(
       lastFallbackGen?.status === "connected",
   );
 
+  const openaiMeta = record?.openaiMeta ?? null;
+
   return {
     provider: "google_gemini",
+    activeProvider: openaiMeta?.activeProvider ?? envActiveProvider,
     scope: "global",
-    hasStoredKey,
+    hasStoredKey: hasStoredGeminiKey,
     hasEnvKey,
     credentialSource,
     maskedKey,
-    keyUpdatedAt: record?.keyUpdatedAt ?? null,
+    keyUpdatedAt: hasStoredGeminiKey ? (record?.keyUpdatedAt ?? null) : null,
     generationModel,
     generationFallbackModel,
     transcriptionModel,
@@ -1459,12 +1965,28 @@ export async function getAdminAiProviderSettingsView(
       usedFallback: lastUsedFallback,
       transcription: record?.lastTranscriptionTest ?? null,
     },
+    openai: {
+      hasStoredKey: hasStoredOpenAiKey,
+      hasEnvKey: hasEnvOpenAiKey,
+      credentialSource: openAiCredentialSource,
+      maskedKey: openAiMaskedKey,
+      keyUpdatedAt: hasStoredOpenAiKey ? (openaiMeta?.openaiKeyUpdatedAt ?? null) : null,
+      model: openaiMeta?.openaiModel?.trim() || envOpenAiModel,
+      fallbackToGemini: openaiMeta?.openaiFallbackToGemini ?? true,
+      lastTest: {
+        status: openaiMeta?.lastOpenaiTest?.status ?? null,
+        testedAt: openaiMeta?.lastOpenaiTest?.testedAt ?? null,
+        message: openaiMeta?.lastOpenaiTest?.message ?? null,
+        generation: openaiMeta?.lastOpenaiTest?.generation ?? null,
+      },
+    },
   };
 }
 
 export async function resolveAdminCandidateApiKey(
   suppliedApiKey: string | undefined,
   deps?: AiSettingsServerDeps,
+  provider: AiProviderId = "google_gemini",
 ): Promise<
   | { ok: true; apiKey: string; fromStoredOrEnv: boolean }
   | { ok: false; error: "configuration_error" | "persistence_unavailable"; message: string }
@@ -1473,19 +1995,28 @@ export async function resolveAdminCandidateApiKey(
   if (trimmed) {
     return { ok: true, apiKey: trimmed, fromStoredOrEnv: false };
   }
-  const runtime = await resolveRuntimeGeminiConfig(deps);
+  const runtime = await resolveRuntimeAiConfig(deps);
   if (!runtime.ok) {
     return runtime;
   }
-  return { ok: true, apiKey: runtime.apiKey, fromStoredOrEnv: true };
+  return {
+    ok: true,
+    apiKey: provider === "openai" ? runtime.openai.apiKey : runtime.gemini.apiKey,
+    fromStoredOrEnv: true,
+  };
 }
 
 export async function saveAdminAiProviderSettings(
   input: {
+    provider?: AiProviderId | undefined;
+    activeProvider?: AiProviderId | undefined;
     apiKey?: string | undefined;
-    generationModel: string;
-    transcriptionModel: string;
+    generationModel?: string | undefined;
+    transcriptionModel?: string | undefined;
     verifyModelsAgainstProvider?: boolean | undefined;
+    openaiApiKey?: string | undefined;
+    openaiModel?: string | undefined;
+    openaiFallbackToGemini?: boolean | undefined;
   },
   adminUserId: string,
   deps?: AiSettingsServerDeps,
@@ -1518,42 +2049,151 @@ export async function saveAdminAiProviderSettings(
   const encSecret = getEncryptionSecret(deps?.encryptionSecret);
   const nowIso = (deps?.now?.() ?? new Date()).toISOString();
 
-  const incomingKey = input.apiKey?.trim();
-  let effectiveKeyForValidation = incomingKey ?? "";
-  if (!effectiveKeyForValidation && existing?.encryptedApiKey) {
+  let existingGeminiKey = "";
+  let existingOpenAiKey = "";
+  if (existing?.encryptedApiKey) {
     try {
-      effectiveKeyForValidation = decryptApiKey(existing.encryptedApiKey, encSecret);
+      const bundle = decryptCredentialBundle(existing.encryptedApiKey, encSecret);
+      existingGeminiKey = bundle.geminiApiKey;
+      existingOpenAiKey = bundle.openaiApiKey;
+    } catch {
+      const replacingCurrentTarget =
+        (input.provider === "openai" && Boolean(input.openaiApiKey?.trim())) ||
+        (input.provider !== "openai" && Boolean(input.apiKey?.trim()));
+      if (!replacingCurrentTarget) {
+        return {
+          ok: false,
+          status: 503,
+          error: "configuration_error",
+          message:
+            "Stored encrypted API key could not be decrypted. Enter a new API key to replace it or verify AI_SETTINGS_ENCRYPTION_KEY.",
+        };
+      }
+    }
+  }
+
+  // ---- OpenAI Save Flow ----
+  if (input.provider === "openai") {
+    const incomingOpenAiKey = input.openaiApiKey?.trim() || input.apiKey?.trim();
+    const effectiveOpenAiKey =
+      incomingOpenAiKey || existingOpenAiKey || (process.env["OPENAI_API_KEY"]?.trim() ?? "");
+    const nextOpenAiModel = (
+      input.openaiModel?.trim() ||
+      existing?.openaiMeta?.openaiModel ||
+      process.env["OPENAI_MODEL"]?.trim() ||
+      DEFAULT_OPENAI_GENERATION_MODEL
+    ).trim();
+    const openAiModelChanged =
+      nextOpenAiModel !== (existing?.openaiMeta?.openaiModel ?? DEFAULT_OPENAI_GENERATION_MODEL);
+
+    if (effectiveOpenAiKey && (input.verifyModelsAgainstProvider || openAiModelChanged)) {
+      const listed = await listAccessibleOpenAiModels(effectiveOpenAiKey, deps);
+      if (!listed.ok) {
+        const definitiveAuthFailure =
+          listed.status === "invalid_credentials" || listed.status === "permission_denied";
+        if (definitiveAuthFailure || input.verifyModelsAgainstProvider) {
+          return {
+            ok: false,
+            status: definitiveAuthFailure ? 422 : 503,
+            error: listed.status,
+            diagnosticStatus: listed.status,
+            message: listed.message,
+          };
+        }
+      } else {
+        const availableIds = new Set(listed.models.map((m) => m.id));
+        if (!availableIds.has(nextOpenAiModel)) {
+          const probe = await probeOpenAiGenerationModel(effectiveOpenAiKey, nextOpenAiModel, deps);
+          const definitiveInvalid =
+            probe.status === "invalid_credentials" ||
+            probe.status === "permission_denied" ||
+            probe.status === "model_not_found";
+          if (probe.status !== "connected" && (definitiveInvalid || input.verifyModelsAgainstProvider)) {
+            return {
+              ok: false,
+              status: 422,
+              error: probe.status,
+              diagnosticStatus: probe.status,
+              message: `OpenAI model "${nextOpenAiModel}" is not accessible to this API key (${probe.message}).`,
+            };
+          }
+        }
+      }
+    }
+
+    const nextOpenAiKey = incomingOpenAiKey || existingOpenAiKey;
+    const encryptedBundle = encryptCredentialBundle(
+      { geminiApiKey: existingGeminiKey, openaiApiKey: nextOpenAiKey },
+      encSecret,
+    );
+    const resetOpenAiTests = Boolean(incomingOpenAiKey) || openAiModelChanged;
+    const prevMeta = existing?.openaiMeta ?? {};
+    const nextMeta: StoredOpenAiMeta = {
+      ...prevMeta,
+      activeProvider: input.activeProvider ?? prevMeta.activeProvider ?? "google_gemini",
+      openaiKeyHint: incomingOpenAiKey ? maskApiKey(incomingOpenAiKey) : (prevMeta.openaiKeyHint ?? null),
+      openaiKeyUpdatedAt: incomingOpenAiKey ? nowIso : (prevMeta.openaiKeyUpdatedAt ?? null),
+      openaiModel: nextOpenAiModel,
+      openaiFallbackToGemini: input.openaiFallbackToGemini ?? prevMeta.openaiFallbackToGemini ?? true,
+      ...(resetOpenAiTests
+        ? {
+            lastOpenaiTest: {
+              status: null,
+              testedAt: null,
+              message: null,
+              generation: null,
+            },
+          }
+        : {}),
+    };
+
+    try {
+      await store.save({
+        encryptedApiKey: encryptedBundle,
+        keyHint: existing?.keyHint ?? null,
+        keyUpdatedAt: existing?.keyUpdatedAt ?? null,
+        generationModel: existing?.generationModel ?? DEFAULT_GENERATION_MODEL,
+        transcriptionModel: existing?.transcriptionModel ?? DEFAULT_TRANSCRIPTION_MODEL,
+        lastTestStatus: existing?.lastTestStatus ?? null,
+        lastTestAt: existing?.lastTestAt ?? null,
+        lastTestMessage: existing?.lastTestMessage ?? null,
+        lastGenerationTest: existing?.lastGenerationTest ?? null,
+        lastTranscriptionTest: existing?.lastTranscriptionTest ?? null,
+        openaiMeta: nextMeta,
+        updatedBy: adminUserId,
+        updatedAt: nowIso,
+      });
     } catch {
       return {
         ok: false,
         status: 503,
-        error: "configuration_error",
-        message:
-          "Stored encrypted API key could not be decrypted. Enter a new API key to replace it or verify AI_SETTINGS_ENCRYPTION_KEY.",
+        error: "persistence_unavailable",
+        message: "Failed to persist AI provider settings to the database.",
       };
     }
-    if (!effectiveKeyForValidation) {
-      return {
-        ok: false,
-        status: 503,
-        error: "configuration_error",
-        message: "Stored encrypted API key decrypted to an empty value.",
-      };
-    }
+
+    invalidateRuntimeGeminiConfigCache();
+    return { ok: true, settings: await getAdminAiProviderSettingsView(deps) };
   }
-  if (!effectiveKeyForValidation && !existing?.encryptedApiKey) {
+
+  // ---- Google Gemini Save Flow ----
+  const incomingKey = input.apiKey?.trim();
+  let effectiveKeyForValidation = incomingKey ?? existingGeminiKey;
+  if (!effectiveKeyForValidation && !existingGeminiKey) {
     effectiveKeyForValidation = process.env["GEMINI_API_KEY"]?.trim() ?? "";
   }
 
-  const genModel = normalizeModelId(input.generationModel);
-  const transModel = normalizeModelId(input.transcriptionModel);
+  const genModel = normalizeModelId(
+    input.generationModel ?? existing?.generationModel ?? DEFAULT_GENERATION_MODEL,
+  );
+  const transModel = normalizeModelId(
+    input.transcriptionModel ?? existing?.transcriptionModel ?? DEFAULT_TRANSCRIPTION_MODEL,
+  );
 
   const modelsChanged =
     genModel !== (existing?.generationModel ?? DEFAULT_GENERATION_MODEL) ||
     transModel !== (existing?.transcriptionModel ?? DEFAULT_TRANSCRIPTION_MODEL);
 
-  // If verifying models or saving changed models with an active key, validate credentials and model IDs.
-  // Transient 503/timeout/rate-limit errors must NOT prevent an admin from saving a model switch.
   if (effectiveKeyForValidation && (input.verifyModelsAgainstProvider || modelsChanged)) {
     const listed = await listAccessibleGeminiModels(effectiveKeyForValidation, deps);
     if (!listed.ok) {
@@ -1607,17 +2247,31 @@ export async function saveAdminAiProviderSettings(
     }
   }
 
-  let encryptedApiKey = existing?.encryptedApiKey ?? null;
+  const nextGeminiKey = incomingKey || existingGeminiKey;
+  const encryptedApiKey = encryptCredentialBundle(
+    { geminiApiKey: nextGeminiKey, openaiApiKey: existingOpenAiKey },
+    encSecret,
+  );
   let keyHint = existing?.keyHint ?? null;
   let keyUpdatedAt = existing?.keyUpdatedAt ?? null;
   let resetTests = modelsChanged;
 
   if (incomingKey) {
-    encryptedApiKey = encryptApiKey(incomingKey, encSecret);
     keyHint = maskApiKey(incomingKey);
     keyUpdatedAt = nowIso;
     resetTests = true;
   }
+
+  const nextMeta: StoredOpenAiMeta | null =
+    existing?.openaiMeta || input.activeProvider || input.openaiFallbackToGemini !== undefined
+      ? {
+          ...(existing?.openaiMeta ?? {}),
+          ...(input.activeProvider ? { activeProvider: input.activeProvider } : {}),
+          ...(input.openaiFallbackToGemini !== undefined
+            ? { openaiFallbackToGemini: input.openaiFallbackToGemini }
+            : {}),
+        }
+      : null;
 
   const nextRecord: StoredAiProviderRecord = {
     encryptedApiKey,
@@ -1630,6 +2284,7 @@ export async function saveAdminAiProviderSettings(
     lastTestMessage: resetTests ? null : (existing?.lastTestMessage ?? null),
     lastGenerationTest: resetTests ? null : (existing?.lastGenerationTest ?? null),
     lastTranscriptionTest: resetTests ? null : (existing?.lastTranscriptionTest ?? null),
+    ...(nextMeta ? { openaiMeta: nextMeta } : {}),
     updatedBy: adminUserId,
     updatedAt: nowIso,
   };
@@ -1653,6 +2308,7 @@ export async function saveAdminAiProviderSettings(
 export async function clearAdminAiProviderKey(
   adminUserId: string,
   deps?: AiSettingsServerDeps,
+  provider: AiProviderId = "google_gemini",
 ): Promise<
   | { ok: true; settings: AiProviderSettingsView }
   | { ok: false; status: 503; error: string; message: string }
@@ -1672,21 +2328,72 @@ export async function clearAdminAiProviderKey(
   try {
     existing = await store.load();
     const nowIso = (deps?.now?.() ?? new Date()).toISOString();
+    const encSecret = getEncryptionSecret(deps?.encryptionSecret);
 
-    await store.save({
-      encryptedApiKey: null,
-      keyHint: null,
-      keyUpdatedAt: nowIso,
-      generationModel: existing?.generationModel ?? DEFAULT_GENERATION_MODEL,
-      transcriptionModel: existing?.transcriptionModel ?? DEFAULT_TRANSCRIPTION_MODEL,
-      lastTestStatus: null,
-      lastTestAt: null,
-      lastTestMessage: null,
-      lastGenerationTest: null,
-      lastTranscriptionTest: null,
-      updatedBy: adminUserId,
-      updatedAt: nowIso,
-    });
+    let existingGeminiKey = "";
+    let existingOpenAiKey = "";
+    if (existing?.encryptedApiKey && isValidEncryptionSecret(encSecret)) {
+      try {
+        const bundle = decryptCredentialBundle(existing.encryptedApiKey, encSecret);
+        existingGeminiKey = bundle.geminiApiKey;
+        existingOpenAiKey = bundle.openaiApiKey;
+      } catch {
+        existingGeminiKey = "";
+        existingOpenAiKey = "";
+      }
+    }
+
+    const nextGeminiKey = provider === "google_gemini" ? "" : existingGeminiKey;
+    const nextOpenAiKey = provider === "openai" ? "" : existingOpenAiKey;
+    const nextEncrypted = encryptCredentialBundle(
+      { geminiApiKey: nextGeminiKey, openaiApiKey: nextOpenAiKey },
+      encSecret,
+    );
+
+    if (provider === "openai") {
+      const prevMeta = existing?.openaiMeta ?? {};
+      await store.save({
+        encryptedApiKey: nextEncrypted,
+        keyHint: existing?.keyHint ?? null,
+        keyUpdatedAt: existing?.keyUpdatedAt ?? null,
+        generationModel: existing?.generationModel ?? DEFAULT_GENERATION_MODEL,
+        transcriptionModel: existing?.transcriptionModel ?? DEFAULT_TRANSCRIPTION_MODEL,
+        lastTestStatus: existing?.lastTestStatus ?? null,
+        lastTestAt: existing?.lastTestAt ?? null,
+        lastTestMessage: existing?.lastTestMessage ?? null,
+        lastGenerationTest: existing?.lastGenerationTest ?? null,
+        lastTranscriptionTest: existing?.lastTranscriptionTest ?? null,
+        openaiMeta: {
+          ...prevMeta,
+          openaiKeyHint: null,
+          openaiKeyUpdatedAt: nowIso,
+          lastOpenaiTest: {
+            status: null,
+            testedAt: null,
+            message: null,
+            generation: null,
+          },
+        },
+        updatedBy: adminUserId,
+        updatedAt: nowIso,
+      });
+    } else {
+      await store.save({
+        encryptedApiKey: nextEncrypted,
+        keyHint: null,
+        keyUpdatedAt: nowIso,
+        generationModel: existing?.generationModel ?? DEFAULT_GENERATION_MODEL,
+        transcriptionModel: existing?.transcriptionModel ?? DEFAULT_TRANSCRIPTION_MODEL,
+        lastTestStatus: null,
+        lastTestAt: null,
+        lastTestMessage: null,
+        lastGenerationTest: null,
+        lastTranscriptionTest: null,
+        ...(existing?.openaiMeta ? { openaiMeta: existing.openaiMeta } : {}),
+        updatedBy: adminUserId,
+        updatedAt: nowIso,
+      });
+    }
   } catch {
     return {
       ok: false,
@@ -1701,6 +2408,107 @@ export async function clearAdminAiProviderKey(
   return { ok: true, settings: view };
 }
 
+export async function runAdminOpenAiConnectionTest(
+  input: {
+    scope: "all" | "auth" | "generation" | "transcription";
+    apiKey?: string | undefined;
+    model?: string | undefined;
+    generationModel?: string | undefined;
+  },
+  adminUserId: string,
+  deps?: AiSettingsServerDeps,
+): Promise<{ test: AiConnectionTestResult; settings: AiProviderSettingsView }> {
+  const testedAt = (deps?.now?.() ?? new Date()).toISOString();
+  const candidate = await resolveAdminCandidateApiKey(input.apiKey, deps, "openai");
+  const currentView = await getAdminAiProviderSettingsView(deps).catch(() => null);
+
+  if (!candidate.ok) {
+    const auth: AiAuthProbeResult = {
+      status: "provider_unavailable",
+      testedAt,
+      message: candidate.message,
+    };
+    const test: AiConnectionTestResult = {
+      ok: false,
+      provider: "openai",
+      overallStatus: "provider_unavailable",
+      testedAt,
+      message: candidate.message,
+      auth,
+    };
+    return {
+      test,
+      settings: currentView ?? (await getAdminAiProviderSettingsView(deps)),
+    };
+  }
+
+  const { apiKey, fromStoredOrEnv } = candidate;
+  const targetModel = (
+    input.model ??
+    input.generationModel ??
+    currentView?.openai?.model ??
+    DEFAULT_OPENAI_GENERATION_MODEL
+  ).trim();
+
+  if (!apiKey) {
+    const auth: AiAuthProbeResult = {
+      status: "missing_credentials",
+      testedAt,
+      message: "No OpenAI API key is configured.",
+    };
+    const test: AiConnectionTestResult = {
+      ok: false,
+      provider: "openai",
+      overallStatus: "missing_credentials",
+      testedAt,
+      message: auth.message,
+      auth,
+    };
+    await persistOpenAiTestOutcomeIfStored(test, adminUserId, deps, fromStoredOrEnv);
+    return { test, settings: await getAdminAiProviderSettingsView(deps) };
+  }
+
+  const auth = await probeOpenAiAuth(apiKey, deps);
+  let generation: AiModelProbeResult | undefined;
+
+  if (input.scope === "generation") {
+    generation = await probeOpenAiGenerationModel(apiKey, targetModel, deps);
+  } else if (input.scope === "all" && auth.status === "connected") {
+    generation = await probeOpenAiGenerationModel(apiKey, targetModel, deps);
+  }
+
+  let overallStatus: AiDiagnosticStatus = auth.status;
+  let message = auth.message;
+  if (input.scope === "generation" && generation) {
+    overallStatus = generation.status;
+    message = generation.message;
+  } else if (input.scope === "all") {
+    if (auth.status !== "connected") {
+      overallStatus = auth.status;
+      message = auth.message;
+    } else if (generation && generation.status !== "connected") {
+      overallStatus = generation.status;
+      message = generation.message;
+    } else {
+      overallStatus = "connected";
+      message = `Connected: OpenAI API key and model (${targetModel}) verified.`;
+    }
+  }
+
+  const test: AiConnectionTestResult = {
+    ok: overallStatus === "connected",
+    provider: "openai",
+    overallStatus,
+    testedAt,
+    message,
+    auth,
+    ...(generation ? { generation } : {}),
+  };
+
+  await persistOpenAiTestOutcomeIfStored(test, adminUserId, deps, fromStoredOrEnv);
+  return { test, settings: await getAdminAiProviderSettingsView(deps) };
+}
+
 export async function runAdminGeminiConnectionTest(
   input: {
     scope: "all" | "auth" | "generation" | "transcription";
@@ -1712,7 +2520,7 @@ export async function runAdminGeminiConnectionTest(
   deps?: AiSettingsServerDeps,
 ): Promise<{ test: AiConnectionTestResult; settings: AiProviderSettingsView }> {
   const testedAt = (deps?.now?.() ?? new Date()).toISOString();
-  const candidate = await resolveAdminCandidateApiKey(input.apiKey, deps);
+  const candidate = await resolveAdminCandidateApiKey(input.apiKey, deps, "google_gemini");
   let currentView: AiProviderSettingsView;
   try {
     currentView = await getAdminAiProviderSettingsView(deps);
@@ -1744,6 +2552,7 @@ export async function runAdminGeminiConnectionTest(
     };
     const test: AiConnectionTestResult = {
       ok: false,
+      provider: "google_gemini",
       overallStatus: "provider_unavailable",
       testedAt,
       message: candidate.message,
@@ -1768,6 +2577,7 @@ export async function runAdminGeminiConnectionTest(
     };
     const test: AiConnectionTestResult = {
       ok: false,
+      provider: "google_gemini",
       overallStatus: "missing_credentials",
       testedAt,
       message: auth.message,
@@ -1806,10 +2616,6 @@ export async function runAdminGeminiConnectionTest(
     }
   }
 
-  // Compute overall diagnostic status honestly:
-  // - Auth failure always fails the check.
-  // - If primary generation model is unavailable/timeout/404 BUT fallback generation model responds cleanly,
-  //   the service remains operational (overallStatus="connected", usedFallback=true).
   let overallStatus: AiDiagnosticStatus = auth.status;
   let message = auth.message;
   if (input.scope === "generation" && generation) {
@@ -1847,6 +2653,7 @@ export async function runAdminGeminiConnectionTest(
 
   const test: AiConnectionTestResult = {
     ok: overallStatus === "connected",
+    provider: "google_gemini",
     overallStatus,
     testedAt,
     message,
@@ -1859,6 +2666,46 @@ export async function runAdminGeminiConnectionTest(
 
   await persistTestOutcomeIfStored(test, adminUserId, deps, fromStoredOrEnv);
   return { test, settings: await getAdminAiProviderSettingsView(deps) };
+}
+
+async function persistOpenAiTestOutcomeIfStored(
+  test: AiConnectionTestResult,
+  adminUserId: string,
+  deps: AiSettingsServerDeps | undefined,
+  fromStoredOrEnv: boolean,
+): Promise<void> {
+  if (!fromStoredOrEnv) return;
+  const store = deps?.store ?? createDefaultStoreAdapter(deps?.encryptionSecret);
+  if (store.mode !== "encrypted_store") return;
+  try {
+    const existing = await store.load();
+    const prevMeta = existing?.openaiMeta ?? {};
+    await store.save({
+      encryptedApiKey: existing?.encryptedApiKey ?? null,
+      keyHint: existing?.keyHint ?? null,
+      keyUpdatedAt: existing?.keyUpdatedAt ?? null,
+      generationModel: existing?.generationModel ?? DEFAULT_GENERATION_MODEL,
+      transcriptionModel: existing?.transcriptionModel ?? DEFAULT_TRANSCRIPTION_MODEL,
+      lastTestStatus: existing?.lastTestStatus ?? null,
+      lastTestAt: existing?.lastTestAt ?? null,
+      lastTestMessage: existing?.lastTestMessage ?? null,
+      lastGenerationTest: existing?.lastGenerationTest ?? null,
+      lastTranscriptionTest: existing?.lastTranscriptionTest ?? null,
+      openaiMeta: {
+        ...prevMeta,
+        lastOpenaiTest: {
+          status: test.overallStatus,
+          testedAt: test.testedAt,
+          message: test.message.slice(0, 480),
+          generation: test.generation ?? prevMeta.lastOpenaiTest?.generation ?? null,
+        },
+      },
+      updatedBy: adminUserId,
+      updatedAt: test.testedAt,
+    });
+  } catch {
+    // Non-fatal if saving diagnostic metadata fails
+  }
 }
 
 async function persistTestOutcomeIfStored(
@@ -1889,6 +2736,7 @@ async function persistTestOutcomeIfStored(
       lastTestMessage: test.message.slice(0, 480),
       lastGenerationTest: nextGenerationProbe,
       lastTranscriptionTest: test.transcription ?? existing?.lastTranscriptionTest ?? null,
+      ...(existing?.openaiMeta ? { openaiMeta: existing.openaiMeta } : {}),
       updatedBy: adminUserId,
       updatedAt: test.testedAt,
     });

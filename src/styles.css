@@ -365,3 +365,74 @@
   .lv-float-a, .lv-float-b, .lv-light-stream, .lv-light-stream-reverse { animation: none; }
 }
 
+/* WordQuest 3D Fantasy Adventure utilities & keyframes */
+@utility wq-perspective { perspective: 1100px; }
+@utility preserve-3d { transform-style: preserve-3d; }
+@utility backface-hidden { backface-visibility: hidden; }
+@utility rotate-y-180 { transform: rotateY(180deg); }
+
+@keyframes wq-float-island-a {
+  0%, 100% { transform: translate3d(0, 0, 0) rotateX(4deg); }
+  50% { transform: translate3d(0, -9px, 0) rotateX(6deg); }
+}
+@keyframes wq-float-island-b {
+  0%, 100% { transform: translate3d(0, -4px, 0) rotateX(3deg); }
+  50% { transform: translate3d(0, 7px, 0) rotateX(5deg); }
+}
+@keyframes wq-portal-pulse {
+  0%, 100% { opacity: 0.55; transform: scale(0.96); }
+  50% { opacity: 1; transform: scale(1.06); }
+}
+@keyframes wq-lexi-idle {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-4px) scale(1.015); }
+}
+@keyframes wq-lexi-walk {
+  0%, 100% { transform: translateY(0) rotate(-3deg); }
+  25% { transform: translateY(-5px) rotate(2deg); }
+  50% { transform: translateY(0) rotate(3deg); }
+  75% { transform: translateY(-4px) rotate(-2deg); }
+}
+@keyframes wq-lexi-think {
+  0%, 100% { transform: rotate(-2deg) translateY(0); }
+  50% { transform: rotate(3deg) translateY(-3px); }
+}
+@keyframes wq-lexi-victory {
+  0%, 100% { transform: translateY(0) scale(1); }
+  40% { transform: translateY(-10px) scale(1.06) rotate(-3deg); }
+  70% { transform: translateY(-4px) scale(1.03) rotate(3deg); }
+}
+@keyframes wq-lexi-celebrate {
+  0%, 100% { transform: translateY(0) rotate(0deg) scale(1); }
+  25% { transform: translateY(-12px) rotate(-5deg) scale(1.07); }
+  50% { transform: translateY(-3px) rotate(5deg) scale(1.03); }
+  75% { transform: translateY(-10px) rotate(-3deg) scale(1.06); }
+}
+@keyframes wq-tail-wag {
+  0%, 100% { transform: rotate(-6deg); }
+  50% { transform: rotate(8deg); }
+}
+
+.wq-island-float-a { animation: wq-float-island-a 5.4s ease-in-out infinite; }
+.wq-island-float-b { animation: wq-float-island-b 6.1s ease-in-out infinite; }
+.wq-portal-pulse { animation: wq-portal-pulse 2.8s ease-in-out infinite; }
+.wq-lexi-idle { animation: wq-lexi-idle 3.2s ease-in-out infinite; }
+.wq-lexi-walking { animation: wq-lexi-walk 0.9s ease-in-out infinite; }
+.wq-lexi-thinking { animation: wq-lexi-think 2.4s ease-in-out infinite; }
+.wq-lexi-victory { animation: wq-lexi-victory 1.4s ease-in-out infinite; }
+.wq-lexi-celebration { animation: wq-lexi-celebrate 1.2s ease-in-out infinite; }
+.wq-tail-wag { transform-origin: 78px 94px; animation: wq-tail-wag 1.6s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wq-island-float-a,
+  .wq-island-float-b,
+  .wq-portal-pulse,
+  .wq-lexi-idle,
+  .wq-lexi-walking,
+  .wq-lexi-thinking,
+  .wq-lexi-victory,
+  .wq-lexi-celebration,
+  .wq-tail-wag {
+    animation: none !important;
+  }
+}

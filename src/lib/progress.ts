@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from "react";
 import { scheduleLearningCloudPush } from "./learning-sync";
 
-export type Activity = "quiz" | "scramble" | "cloze" | "pronounce" | "roots" | "alphabet" | "coach" | "write" | "mission" | "exchange" | "chat" | "correct" | "walk" | "read" | "lesson";
+export type Activity = "quiz" | "scramble" | "cloze" | "pronounce" | "roots" | "alphabet" | "coach" | "write" | "mission" | "exchange" | "chat" | "correct" | "walk" | "read" | "lesson" | "arcade" | "wordquest";
 /** roots = verified root families explored (for the root tree); missions = mission id → day it was last completed. */
 export type ProgressState = { xp: number; days: Record<string, { xp: number; acts: Partial<Record<Activity, number>> }>; badges: string[]; roots?: string[]; missions?: Record<string, string> };
 export type ProgressStore = Record<string, ProgressState>;
@@ -51,7 +51,7 @@ export function dailyGoals(s: ProgressState, now = Date.now()) {
   return { items, pct: Math.round((items.reduce((n, g) => n + g.done / g.target, 0) / items.length) * 100) };
 }
 
-export const ACTIVITY_LABEL: Record<Activity, string> = { quiz: "ვიქტორინა", scramble: "ასოების აწყობა", cloze: "გამოტოვებული სიტყვა", pronounce: "გამოთქმა", roots: "ფესვები", alphabet: "ანბანი", coach: "ხმამაღლა კითხვა", write: "ასოების წერა", mission: "მისიები", exchange: "გაცვლითი სესია", chat: "ჩათის შეტყობინება", correct: "შეცდომის გასწორება", walk: "აუდიო გასეირნება", read: "კითხვა", lesson: "გაკვეთილი" };
+export const ACTIVITY_LABEL: Record<Activity, string> = { quiz: "ვიქტორინა", scramble: "ასოების აწყობა", cloze: "გამოტოვებული სიტყვა", pronounce: "გამოთქმა", roots: "ფესვები", alphabet: "ანბანი", coach: "ხმამაღლა კითხვა", write: "ასოების წერა", mission: "მისიები", exchange: "გაცვლითი სესია", chat: "ჩათის შეტყობინება", correct: "შეცდომის გასწორება", walk: "აუდიო გასეირნება", read: "კითხვა", lesson: "გაკვეთილი", arcade: "ინტერაქტიული თამაში", wordquest: "WordQuest" };
 
 /** Practice in the last 7 days (oldest first, ending today): XP per day, the total, active days and exercises done per activity. */
 export function weekSummary(s: ProgressState, now = Date.now()) {

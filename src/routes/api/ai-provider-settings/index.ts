@@ -105,7 +105,25 @@ export async function handleAiProviderSettingsDelete(
     return jsonNoStore({ ok: false, error: auth.error, message: auth.message }, auth.status);
   }
 
-  const result = await clearAdminAiProviderKey(auth.user.id, deps);
+  let provider: "google_gemini" | "openai" = "google_gemini";
+  try {
+    const url = new URL(request.url, "http://localhost");
+    if (url.searchParams.get("provider") === "openai") {
+      provider = "openai";
+    } else {
+      const bodyText = await request.text().catch(() => "");
+      if (bodyText.trim()) {
+        const parsed = JSON.parse(bodyText) as { provider?: unknown };
+        if (parsed?.provider === "openai") {
+          provider = "openai";
+        }
+      }
+    }
+  } catch {
+    // Keep default provider when URL/body cannot be parsed
+  }
+
+  const result = await clearAdminAiProviderKey(auth.user.id, deps, provider);
   if (!result.ok) {
     return jsonNoStore({ ok: false, error: result.error, message: result.message }, result.status);
   }

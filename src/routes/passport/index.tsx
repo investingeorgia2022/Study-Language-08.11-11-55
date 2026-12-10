@@ -24,6 +24,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PassportPortfolioView } from "@/components/lv/passport/PassportPortfolioView";
 import { QrCodeSvg } from "@/components/lv/passport/QrCodeSvg";
+import { Dropdown } from "@/components/lv/Dropdown";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -790,20 +791,19 @@ export function PassportWorkspace() {
                 />
               </label>
               <div className="grid grid-cols-2 gap-2">
-                <label className="space-y-1 text-xs">
-                  <span>{t("მოქმედების ვადა")}</span>
-                  <select
-                    value={shareExpiryHours}
-                    onChange={(e) => setShareExpiryHours(Number(e.target.value))}
-                    className="h-9 w-full rounded-xl border border-border bg-background px-2.5 text-xs"
-                  >
-                    {EXPIRY_OPTIONS.map((opt) => (
-                      <option key={opt.hours} value={opt.hours}>
-                        {t(opt.label)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <div className="space-y-1 text-xs">
+                  <span className="block">{t("მოქმედების ვადა")}</span>
+                  <Dropdown
+                    label={t("მოქმედების ვადა")}
+                    value={String(shareExpiryHours)}
+                    onChange={(v) => setShareExpiryHours(Number(v))}
+                    className="h-9 w-full justify-between rounded-xl border-border bg-background px-3 text-xs"
+                    options={EXPIRY_OPTIONS.map((opt) => ({
+                      value: String(opt.hours),
+                      label: t(opt.label),
+                    }))}
+                  />
+                </div>
                 <label className="space-y-1 text-xs">
                   <span>{t("პაროლი (არასავალდებულო, ≥4)")}</span>
                   <Input
@@ -977,20 +977,19 @@ export function PassportWorkspace() {
                 <p className="mt-1 text-muted-foreground">{appealTarget.resultSummary}</p>
               </div>
 
-              <label className="block space-y-1">
-                <span className="font-medium text-foreground">{t("გასაჩივრების მიზეზი")}</span>
-                <select
+              <div className="space-y-1">
+                <span className="block font-medium text-foreground">{t("გასაჩივრების მიზეზი")}</span>
+                <Dropdown
+                  label={t("გასაჩივრების მიზეზი")}
                   value={appealReason}
-                  onChange={(e) => setAppealReason(e.target.value as AppealReason)}
-                  className="h-9 w-full rounded-xl border border-border bg-background px-2.5 text-xs"
-                >
-                  {(Object.keys(APPEAL_REASON_LABEL_KEY) as AppealReason[]).map((reason) => (
-                    <option key={reason} value={reason}>
-                      {t(APPEAL_REASON_LABEL_KEY[reason])}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  onChange={(v) => setAppealReason(v)}
+                  className="h-9 w-full justify-between rounded-xl border-border bg-background px-3 text-xs"
+                  options={(Object.keys(APPEAL_REASON_LABEL_KEY) as AppealReason[]).map((reason) => ({
+                    value: reason,
+                    label: t(APPEAL_REASON_LABEL_KEY[reason]),
+                  }))}
+                />
+              </div>
 
               <label className="block space-y-1">
                 <span className="font-medium text-foreground">{t("განმარტება")}</span>

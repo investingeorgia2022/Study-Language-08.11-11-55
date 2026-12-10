@@ -258,64 +258,74 @@ function Reader({ text, startAt, onEdit }: { text: string; startAt: number; onEd
         aria-label={t("კითხვის პარამეტრები")}
         data-hidden={barHidden}
         onFocus={() => setBarHidden(false)}
-        className="sticky top-14 z-30 -mx-1 mb-4 flex items-center gap-1.5 rounded-2xl border border-border bg-card/90 px-2 py-1.5 shadow-[0_14px_34px_-14px_rgb(0_0_0/0.65)] backdrop-blur-xl transition-[translate,opacity] duration-200 before:pointer-events-none before:absolute before:inset-x-10 before:-top-px before:h-px before:bg-linear-to-r before:from-transparent before:via-primary/70 before:to-transparent data-[hidden=true]:pointer-events-none data-[hidden=true]:-translate-y-[calc(100%+1rem)] data-[hidden=true]:opacity-0 sm:mx-0 sm:gap-2 sm:px-3 lg:top-3"
+        className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-30 mb-4 flex flex-col gap-2 rounded-2xl border border-border bg-card/95 px-2.5 py-2 shadow-[0_14px_34px_-14px_rgb(0_0_0/0.65)] backdrop-blur-xl transition-[translate,opacity] duration-200 before:pointer-events-none before:absolute before:inset-x-10 before:-top-px before:h-px before:bg-linear-to-r before:from-transparent before:via-primary/70 before:to-transparent data-[hidden=true]:pointer-events-none data-[hidden=true]:-translate-y-[calc(100%+1rem)] data-[hidden=true]:opacity-0 sm:top-[calc(3rem+env(safe-area-inset-top))] sm:flex-row sm:items-center sm:gap-2 sm:px-3 lg:top-3"
       >
-        <Button size="icon" variant="ghost" className={TOOL_BTN} aria-label={t("ტექსტის შეცვლა")} title={t("ტექსტის შეცვლა")} onClick={onEdit}><Pencil /></Button>
-        <Button size="icon" variant="ghost" className={TOOL_BTN} aria-label={t("ტექსტის თავში")} title={t("ტექსტის თავში")} onClick={() => { e.stop(); window.scrollTo({ top: 0, behavior: "smooth" }); }}><ArrowUpToLine /></Button>
-        {hasReadableTarget && <Button size="icon" variant="ghost" className={TOOL_BTN} aria-label={t("გაიმეორე ხმამაღლა")} title={t("გაიმეორე ხმამაღლა")} onClick={() => { e.pause(); sendToShadow(text); void navigate({ to: "/coach" }); }}><Ear /></Button>}
-        <Button size="icon" variant="ghost" className={TOOL_BTN} aria-label={t("გაკვეთილად ქცევა")} title={t("გაკვეთილად ქცევა")} onClick={() => { e.pause(); sendToLifeLesson({ text, sourceType: "text" }); void navigate({ to: "/lesson" }); }}><Sparkles /></Button>
-        <div className="flex h-8 min-w-0 flex-1 items-center rounded-xl border border-border bg-secondary/60 px-1 sm:gap-1 sm:px-1.5">
-          <Button size="icon" variant="ghost" className="h-6 w-6 shrink-0 rounded-lg sm:h-7 sm:w-7 [&_svg]:size-3.5" aria-label={t("შრიფტის შემცირება")} onClick={() => setSettings({ fontSize: Math.max(16, settings.fontSize - 2) })}><Minus /></Button>
-          <Slider aria-label={t("ტექსტის ზომა")} min={16} max={48} step={2} value={[settings.fontSize]} onValueChange={(v) => setSettings({ fontSize: v[0] ?? 24 })} className="min-w-5 flex-1 [&_[role=slider]]:h-3.5 [&_[role=slider]]:w-3.5 [&_[role=slider]]:border-2 [&_[role=slider]]:border-primary" />
-          <Button size="icon" variant="ghost" className="h-6 w-6 shrink-0 rounded-lg sm:h-7 sm:w-7 [&_svg]:size-3.5" aria-label={t("შრიფტის გაზრდა")} onClick={() => setSettings({ fontSize: Math.min(48, settings.fontSize + 2) })}><Plus /></Button>
+        <div className="flex w-full items-center justify-between gap-1.5 sm:contents">
+          <div className="flex shrink-0 items-center gap-1 sm:order-1">
+            <Button size="icon" variant="ghost" className={TOOL_BTN} aria-label={t("ტექსტის შეცვლა")} title={t("ტექსტის შეცვლა")} onClick={onEdit}><Pencil /></Button>
+            <Button size="icon" variant="ghost" className={TOOL_BTN} aria-label={t("ტექსტის თავში")} title={t("ტექსტის თავში")} onClick={() => { e.stop(); window.scrollTo({ top: 0, behavior: "smooth" }); }}><ArrowUpToLine /></Button>
+            {hasReadableTarget && <Button size="icon" variant="ghost" className={TOOL_BTN} aria-label={t("გაიმეორე ხმამაღლა")} title={t("გაიმეორე ხმამაღლა")} onClick={() => { e.pause(); sendToShadow(text); void navigate({ to: "/coach" }); }}><Ear /></Button>}
+            <Button size="icon" variant="ghost" className={TOOL_BTN} aria-label={t("გაკვეთილად ქცევა")} title={t("გაკვეთილად ქცევა")} onClick={() => { e.pause(); sendToLifeLesson({ text, sourceType: "text" }); void navigate({ to: "/lesson" }); }}><Sparkles /></Button>
+          </div>
+
+          <div className="flex min-w-0 items-center gap-1.5 sm:order-3 sm:shrink-0">
+            <Dropdown
+              label={t("თარგმანის რეჟიმი")}
+              title={`${t("თარგმანი")}: ${t(activeMode.label)}`}
+              value={settings.translationMode}
+              onChange={(v) => setSettings({ translationMode: v })}
+              icon={<ModeIcon className={cn("h-3.5 w-3.5 shrink-0", settings.translationMode !== "off" ? "text-primary" : "text-muted-foreground")} />}
+              triggerContent={<div className="hidden truncate lg:block">{t(activeMode.label)}</div>}
+              className={cn(
+                "h-8 shrink-0 gap-1 rounded-xl px-2.5 text-xs sm:gap-1.5 sm:px-3",
+                settings.translationMode !== "off" ? "border-primary/40 bg-primary/12 text-foreground" : "border-border bg-secondary/60 text-muted-foreground",
+              )}
+              options={TRANSLATION_MODES.map((m) => {
+                const Icon = m.icon;
+                return { value: m.value, label: t(m.label), icon: <Icon className="h-4 w-4 shrink-0 text-primary" /> };
+              })}
+            />
+            <Dropdown
+              label={t("თარგმნის ენა")}
+              value={settings.target}
+              onChange={(v) => setSettings({ target: v })}
+              icon={<Languages className="h-3.5 w-3.5 shrink-0 text-primary" />}
+              triggerContent={
+                <div className="flex items-center">
+                  <span className="min-[400px]:hidden">{TARGET_SHORT[settings.target]}</span>
+                  <span className="hidden min-[400px]:inline">{settings.target === "ka" ? t("ქართული") : settings.target === "en" ? "English" : "עברית"}</span>
+                </div>
+              }
+              className="h-8 shrink-0 gap-1 rounded-xl border-border px-2.5 text-xs sm:gap-1.5 sm:px-3"
+              options={[{ value: "ka" as const, label: t("ქართული") }, { value: "en" as const, label: "English" }, { value: "he" as const, label: "עברית" }]}
+            />
+          </div>
         </div>
-        <span className="w-5 shrink-0 text-center text-xs tabular-nums text-muted-foreground">{settings.fontSize}</span>
-        <span aria-hidden className="h-5 w-px shrink-0 bg-border" />
-        <Button
-          size="sm"
-          variant={choiceMode ? "default" : "ghost"}
-          aria-pressed={choiceMode}
-          aria-label={t("სწორი თარგმანის ტესტი")}
-          title={t("სწორი თარგმანის ტესტი")}
-          onClick={() => setChoiceMode((v) => !v)}
-          className={cn(
-            "h-8 shrink-0 gap-1.5 rounded-xl px-2 text-xs sm:px-3",
-            choiceMode ? "bg-gold text-primary-foreground shadow-glow" : "border border-border bg-secondary/60 text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <ListChecks className="h-3.5 w-3.5 shrink-0" />
-          <span className="hidden md:inline">{t("სწორი თარგმანის ტესტი")}</span>
-        </Button>
-        <Dropdown
-          label={t("თარგმანის რეჟიმი")}
-          title={`${t("თარგმანი")}: ${t(activeMode.label)}`}
-          value={settings.translationMode}
-          onChange={(v) => setSettings({ translationMode: v })}
-          icon={<ModeIcon className={cn("h-3.5 w-3.5 shrink-0", settings.translationMode !== "off" ? "text-primary" : "text-muted-foreground")} />}
-          triggerContent={<div className="hidden truncate lg:block">{t(activeMode.label)}</div>}
-          className={cn(
-            "h-8 shrink-0 gap-1 rounded-xl px-2 text-xs sm:gap-1.5 sm:px-3",
-            settings.translationMode !== "off" ? "border-primary/40 bg-primary/12 text-foreground" : "border-border bg-secondary/60 text-muted-foreground",
-          )}
-          options={TRANSLATION_MODES.map((m) => {
-            const Icon = m.icon;
-            return { value: m.value, label: t(m.label), icon: <Icon className="h-4 w-4 shrink-0 text-primary" /> };
-          })}
-        />
-        <Dropdown
-          label={t("თარგმნის ენა")}
-          value={settings.target}
-          onChange={(v) => setSettings({ target: v })}
-          icon={<Languages className="h-3.5 w-3.5 shrink-0 text-primary" />}
-          triggerContent={
-            <div className="flex items-center">
-              <span className="min-[400px]:hidden">{TARGET_SHORT[settings.target]}</span>
-              <span className="hidden min-[400px]:inline">{settings.target === "ka" ? t("ქართული") : settings.target === "en" ? "English" : "עברית"}</span>
-            </div>
-          }
-          className="h-8 shrink-0 gap-1 rounded-xl border-border px-2 text-xs sm:gap-1.5 sm:px-3"
-          options={[{ value: "ka" as const, label: t("ქართული") }, { value: "en" as const, label: "English" }, { value: "he" as const, label: "עברית" }]}
-        />
+
+        <div className="flex w-full items-center gap-2 border-t border-border/50 pt-1.5 sm:order-2 sm:w-auto sm:flex-1 sm:border-t-0 sm:pt-0">
+          <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-border bg-secondary/60 px-1.5">
+            <Button size="icon" variant="ghost" className="h-6 w-6 shrink-0 rounded-lg sm:h-7 sm:w-7 [&_svg]:size-3.5" aria-label={t("შრიფტის შემცირება")} onClick={() => setSettings({ fontSize: Math.max(16, settings.fontSize - 2) })}><Minus /></Button>
+            <Slider aria-label={t("ტექსტის ზომა")} min={16} max={48} step={2} value={[settings.fontSize]} onValueChange={(v) => setSettings({ fontSize: v[0] ?? 24 })} className="min-w-[76px] flex-1 [&_[role=slider]]:h-3.5 [&_[role=slider]]:w-3.5 [&_[role=slider]]:border-2 [&_[role=slider]]:border-primary" />
+            <Button size="icon" variant="ghost" className="h-6 w-6 shrink-0 rounded-lg sm:h-7 sm:w-7 [&_svg]:size-3.5" aria-label={t("შრიფტის გაზრდა")} onClick={() => setSettings({ fontSize: Math.min(48, settings.fontSize + 2) })}><Plus /></Button>
+          </div>
+          <span className="min-w-[1.75rem] shrink-0 text-center text-xs font-medium tabular-nums text-muted-foreground">{settings.fontSize}</span>
+          <span aria-hidden className="h-5 w-px shrink-0 bg-border" />
+          <Button
+            size="sm"
+            variant={choiceMode ? "default" : "ghost"}
+            aria-pressed={choiceMode}
+            aria-label={t("სწორი თარგმანის ტესტი")}
+            title={t("სწორი თარგმანის ტესტი")}
+            onClick={() => setChoiceMode((v) => !v)}
+            className={cn(
+              "h-8 shrink-0 gap-1.5 rounded-xl px-2.5 text-xs sm:px-3",
+              choiceMode ? "bg-gold text-primary-foreground shadow-glow" : "border border-border bg-secondary/60 text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <ListChecks className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden md:inline">{t("სწორი თარგმანის ტესტი")}</span>
+          </Button>
+        </div>
       </div>
 
       <ClientOnly><ReaderProgressBar /></ClientOnly>

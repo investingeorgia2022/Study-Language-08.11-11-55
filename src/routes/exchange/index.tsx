@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
+import { Dropdown } from "@/components/lv/Dropdown";
 import { ExchangeGate } from "@/components/lv/exchange/ExchangeGate";
 import { supabase } from "@/integrations/supabase/client";
 import { useT, useUiLang } from "@/lib/i18n";
@@ -248,19 +249,31 @@ function Browse({ user, me }: { user: User; me: XProfile }) {
     onSuccess: (id) => { void qc.invalidateQueries({ queryKey: qk.matches(user.id) }); void navigate({ to: "/exchange/$matchId", params: { matchId: id } }); },
     onError: () => toast.error(t("ამ პარტნიორთან დაკავშირება ახლა ვერ ხერხდება.")),
   });
-  const sel = "h-10 rounded-full border border-border bg-secondary/60 px-3 text-sm";
+  const sel = "h-10 rounded-full border border-border bg-secondary/60 px-3.5 text-sm";
   return (
     <section>
       <div className="flex flex-wrap items-center gap-2">
-        <select aria-label={t("სამიზნე ენა")} value={lang} onChange={(e) => setLang(e.target.value)} className={sel}>
-          <option value="mine">{t("სარკისებური ენები")}</option>
-          <option value="all">{t("ყველა ენა")}</option>
-          {LANGS.map((l) => <option key={l.id} value={l.id}>{l.flag} {t(l.label)}</option>)}
-        </select>
-        <select aria-label={t("დონე")} value={lvl} onChange={(e) => setLvl(e.target.value)} className={sel}>
-          <option value="all">{t("ყველა დონე")}</option>
-          {LEVELS.map((l) => <option key={l} value={l}>{l}</option>)}
-        </select>
+        <Dropdown
+          label={t("სამიზნე ენა")}
+          value={lang}
+          onChange={setLang}
+          className={sel}
+          options={[
+            { value: "mine", label: t("სარკისებური ენები") },
+            { value: "all", label: t("ყველა ენა") },
+            ...LANGS.map((l) => ({ value: l.id, label: `${l.flag} ${t(l.label)}` })),
+          ]}
+        />
+        <Dropdown
+          label={t("დონე")}
+          value={lvl}
+          onChange={setLvl}
+          className={sel}
+          options={[
+            { value: "all", label: t("ყველა დონე") },
+            ...LEVELS.map((l) => ({ value: l, label: l })),
+          ]}
+        />
         <button type="button" aria-pressed={shared} onClick={() => setShared(!shared)} className={cn(sel, shared && "border-primary bg-primary/15")}>{t("საერთო ინტერესები")}</button>
       </div>
       {dir.isPending ? <p className="mt-6 text-sm text-muted-foreground">{t("იტვირთება…")}</p> : list.length === 0 ? (

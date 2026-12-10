@@ -2,9 +2,10 @@ import { translate } from "@/lib/i18n";
 import { ClientOnly, createFileRoute, Link } from "@tanstack/react-router";
 import { fallback, zodValidator } from "@tanstack/zod-adapter";
 import { useMemo, useState } from "react";
-import { CalendarDays, Footprints, Languages, ListChecks, MapPin, Mic, PenLine, Shuffle, Sprout, TextCursorInput, TreeDeciduous, Volume2 } from "lucide-react";
+import { CalendarDays, Footprints, Gamepad2, Languages, ListChecks, MapPin, Mic, PenLine, Shuffle, Sprout, TextCursorInput, TreeDeciduous, Volume2 } from "lucide-react";
 import { z } from "zod";
 import { CourseSwitch } from "@/components/lv/CourseSwitch";
+import { ArcadeGame } from "@/components/lv/practice/ArcadeGame";
 import { Cloze, Pronounce, Quiz, Scramble } from "@/components/lv/practice/Exercises";
 import { Alphabet, Roots } from "@/components/lv/practice/Guides";
 import { BadgeGrid, Celebration, Hud } from "@/components/lv/practice/Hud";
@@ -25,11 +26,13 @@ const TABS = [
   { id: "scramble", label: "ასოების აწყობა", text: "შეადგინე სიტყვა", icon: Shuffle },
   { id: "cloze", label: "გამოტოვებული სიტყვა", text: "შეავსე წინადადება", icon: TextCursorInput },
   { id: "pronounce", label: "გამოთქმა", text: "ილაპარაკე მიკროფონში", icon: Mic },
+  { id: "arcade", label: "ინტერაქტიული თამაში", text: "კოსმოსი, არკადა, ხე", icon: Gamepad2 },
   { id: "alphabet", label: "ანბანი და ნიკუდი", text: "ასოები და ხმოვნები", icon: Languages },
   { id: "roots", label: "ფესვები", text: "სიტყვათა ოჯახები", icon: Sprout },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 const MORE = [
+  { to: "/games/wordquest", label: "WordQuest 3D", text: "სათავგადასავლო თამაში და Multiplayer", icon: Gamepad2 },
   { to: "/weekly", label: "კვირის თავი", text: "გეგმა შაბათამდე", icon: CalendarDays },
   { to: "/walk", label: "აუდიო გასეირნება", text: "ივარჯიშე ეკრანის გარეშე", icon: Footprints },
   { to: "/coach", label: "ხმამაღლა კითხვა", text: "მწვრთნელი გისმენს", icon: Volume2 },
@@ -121,7 +124,7 @@ function Hub({ tab }: { tab: TabId }) {
       <div className="mt-6">
         <Hud pid={profile.id} gain={gain} />
       </div>
-      <nav aria-label={t("სავარჯიშოები")} className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+      <nav aria-label={t("სავარჯიშოები")} className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
         {TABS.map(({ id, label, text, icon: Icon }) => (
           <Link
             key={id}
@@ -153,10 +156,11 @@ function Hub({ tab }: { tab: TabId }) {
         {tab === "scramble" && <Scramble key={`${learningLang}>${explanationLang}:scramble`} deck={deck} onEarn={onEarn} learningLang={learningLang} explanationLang={explanationLang} />}
         {tab === "cloze" && <Cloze key={`${learningLang}>${explanationLang}:cloze`} deck={deck} onEarn={onEarn} learningLang={learningLang} explanationLang={explanationLang} />}
         {tab === "pronounce" && <Pronounce key={`${learningLang}>${explanationLang}:pronounce`} deck={deck} onEarn={onEarn} learningLang={learningLang} explanationLang={explanationLang} />}
+        {tab === "arcade" && <ArcadeGame key={`${learningLang}>${explanationLang}:arcade`} deck={deck} onEarn={onEarn} learningLang={learningLang} explanationLang={explanationLang} />}
         {tab === "alphabet" && <Alphabet onEarn={onEarn} />}
         {tab === "roots" && <Roots onEarn={onEarn} />}
       </section>
-      {(tab === "quiz" || tab === "scramble" || tab === "pronounce" || tab === "cloze") && (
+      {(tab === "quiz" || tab === "scramble" || tab === "pronounce" || tab === "cloze" || tab === "arcade") && (
         <p className="mt-2.5 text-xs text-muted-foreground">
           {t("სავარჯიშოებში")} {deck.length} {t("სიტყვაა: ჩაშენებული სია და შენს ლექსიკონში შენახული სიტყვები.")}
         </p>

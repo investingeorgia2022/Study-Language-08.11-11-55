@@ -1,7 +1,7 @@
 import { useT, translate } from "@/lib/i18n";
 import { createFileRoute, Link, ClientOnly } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
-import { ArrowRight, AudioLines, BarChart3, BookOpen, BookOpenText, Brain, CheckCircle2, Clock, Dumbbell, Eye, Flame, Library, ShieldCheck, Sparkles, Trophy, UserRound, WifiOff } from "lucide-react";
+import { ArrowRight, AudioLines, BarChart3, BookOpen, BookOpenText, Brain, CheckCircle2, Clock, Dumbbell, Eye, Flame, Gamepad2, Library, ShieldCheck, Sparkles, Trophy, UserRound, WifiOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CourseOnboardingBanner } from "@/components/lv/CourseOnboardingBanner";
 import { CourseSwitch } from "@/components/lv/CourseSwitch";
@@ -40,7 +40,7 @@ const TARGET_LABEL = { ka: "ქართული", en: "English", he: "עברי
 function Index() {
   const t = useT();
   return (
-    <main className="relative overflow-hidden">
+    <main className="relative overflow-x-clip">
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,color-mix(in_oklab,var(--primary)_10%,transparent),transparent_58%)]" />
       <section className="relative mx-auto grid max-w-6xl items-center gap-5 px-4 pt-5 pb-8 sm:gap-7 sm:px-6 sm:pt-8 sm:pb-12 md:grid-cols-2 md:gap-8 md:pt-14 md:pb-16">
         <div className="relative z-10 min-w-0 text-center md:text-start">
@@ -140,7 +140,7 @@ function DashboardCommandCenter() {
   const quickActions = [
     { to: "/read" as const, label: "კითხვა", icon: BookOpen },
     { to: "/lesson" as const, label: "გაკვეთილები", icon: Sparkles },
-    { to: "/vocabulary" as const, label: "ლექსიკონი", icon: Library },
+    { to: "/games/wordquest" as const, label: "WordQuest თამაში", icon: Gamepad2 },
     { to: "/practice" as const, label: "პრაქტიკა", icon: Dumbbell },
   ];
 

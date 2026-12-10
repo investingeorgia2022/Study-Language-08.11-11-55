@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useT, translate } from "@/lib/i18n";
 import { usePinGuard } from "@/components/lv/PinGuard";
 import { AiProviderSettingsCard } from "@/components/lv/AiProviderSettingsCard";
@@ -5,6 +6,16 @@ import { ClientOnly, createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Download, LogOut, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { supabase } from "@/integrations/supabase/client";
@@ -108,13 +119,22 @@ function SettingsPage() {
     toast.success(t("მონაცემები წაიშალა"));
     window.location.reload();
   };
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const signOut = async () => {
-    const { error } = await supabase.auth.signOut();
-    if (error) {
-      toast.error(t("ვერ მოხერხდა: {m}", { m: error.message }));
-      return;
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) {
+        toast.error(t("ვერ მოხერხდა: {m}", { m: error.message }));
+        return;
+      }
+      setLogoutConfirmOpen(false);
+      toast.success(t("ანგარიშიდან გამოხვედი"));
+    } finally {
+      setSigningOut(false);
     }
-    toast.success(t("ანგარიშიდან გამოხვედი"));
   };
   return (
     <main className="mx-auto max-w-3xl px-4 py-8 lg:px-8">
@@ -168,7 +188,7 @@ function SettingsPage() {
             <p className="mt-1 text-sm text-muted-foreground">{auth.user.email}</p>
           )}
           <div className="mt-4">
-            <Button variant="outline" className="rounded-xl" onClick={() => void signOut()}>
+            <Button variant="outline" className="rounded-xl" onClick={() => setLogoutConfirmOpen(true)}>
               <LogOut /> {t("ანგარიშიდან გასვლა")}
             </Button>
           </div>
@@ -187,6 +207,32 @@ function SettingsPage() {
         </div>
       </section>
       {dialog}
+
+      <AlertDialog open={logoutConfirmOpen} onOpenChange={setLogoutConfirmOpen}>
+        <AlertDialogContent className="max-w-sm rounded-3xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("აპლიკაციიდან გასვლა?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("ნამდვილად გსურთ აპლიკაციიდან გასვლა?")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="rounded-xl" disabled={signingOut}>
+              {t("გაუქმება")}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={signingOut}
+              onClick={(ev) => {
+                ev.preventDefault();
+                void signOut();
+              }}
+              className="rounded-xl bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {signingOut ? t("გასვლა...") : t("გასვლა")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </main>
   );
 }

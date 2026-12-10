@@ -2,12 +2,22 @@
 // Contains zero server secrets, zero @google/genai imports, and zero hardcoded model availability claims.
 import { z } from "zod";
 
+export type AiProviderId = "google_gemini" | "openai";
+
 export const DEFAULT_GENERATION_MODEL = "gemini-3.5-flash-lite";
 export const DEFAULT_GENERATION_FALLBACK_MODEL = "gemini-4-hydrogen";
 export const DEFAULT_TRANSCRIPTION_MODEL = "gemini-3.5-transcribe";
 export const RECOMMENDED_GENERATION_MODELS = [
   DEFAULT_GENERATION_MODEL,
   DEFAULT_GENERATION_FALLBACK_MODEL,
+] as const;
+
+export const DEFAULT_OPENAI_GENERATION_MODEL = "gpt-4o-mini";
+export const RECOMMENDED_OPENAI_MODELS = [
+  "gpt-4o-mini",
+  "gpt-4o",
+  "gpt-4.1-mini",
+  "gpt-4.1",
 ] as const;
 
 export function resolveGenerationFallbackModel(
@@ -55,6 +65,7 @@ export type AiAuthProbeResult = {
 
 export type AiConnectionTestResult = {
   ok: boolean;
+  provider?: AiProviderId;
   overallStatus: AiDiagnosticStatus;
   testedAt: string;
   message: string;
@@ -75,14 +86,37 @@ export type AccessibleGeminiModel = {
   supportsTranscription: boolean;
 };
 
+export type AccessibleOpenAiModel = {
+  id: string;
+  ownedBy: string;
+  created?: number;
+};
+
 export type AiPersistenceStatus = {
   available: boolean;
   mode: "encrypted_store" | "unconfigured";
   missingConfig: string[];
 };
 
+export type OpenAiProviderSettingsView = {
+  hasStoredKey: boolean;
+  hasEnvKey: boolean;
+  credentialSource: AiCredentialSource;
+  maskedKey: string | null;
+  keyUpdatedAt: string | null;
+  model: string;
+  fallbackToGemini: boolean;
+  lastTest: {
+    status: AiDiagnosticStatus | null;
+    testedAt: string | null;
+    message: string | null;
+    generation: AiModelProbeResult | null;
+  };
+};
+
 export type AiProviderSettingsView = {
   provider: "google_gemini";
+  activeProvider?: AiProviderId;
   scope: "global";
   hasStoredKey: boolean;
   hasEnvKey: boolean;
@@ -102,6 +136,7 @@ export type AiProviderSettingsView = {
     usedFallback?: boolean;
     transcription: AiModelProbeResult | null;
   };
+  openai?: OpenAiProviderSettingsView;
 };
 
 export const modelIdSchema = z
@@ -119,20 +154,53 @@ export const optionalApiKeyInputSchema = z
   .regex(/^[\x21-\x7E]+$/, "Invalid API key format")
   .optional();
 
-export const saveAiProviderSettingsSchema = z.object({
-  apiKey: optionalApiKeyInputSchema,
-  generationModel: modelIdSchema,
-  transcriptionModel: modelIdSchema,
-  verifyModelsAgainstProvider: z.boolean().optional(),
-});
+export const saveAiProviderSettingsSchema = z
+  .object({
+    provider: z.enum(["google_gemini", "openai"]).optional(),
+    activeProvider: z.enum(["google_gemini", "openai"]).optional(),
+    apiKey: optionalApiKeyInputSchema,
+    generationModel: modelIdSchema.optional(),
+    transcriptionModel: modelIdSchema.optional(),
+    verifyModelsAgainstProvider: z.boolean().optional(),
+    openaiApiKey: optionalApiKeyInputSchema,
+    openaiModel: modelIdSchema.optional(),
+    openaiFallbackToGemini: z.boolean().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.provider !== "openai") {
+      if (!val.generationModel) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["generationModel"],
+          message: "generationModel is required",
+        });
+      }
+      if (!val.transcriptionModel) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["transcriptionModel"],
+          message: "transcriptionModel is required",
+        });
+      }
+    } else if (!val.openaiModel && !val.openaiApiKey && !val.activeProvider && val.openaiFallbackToGemini === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["openaiModel"],
+        message: "openaiModel or OpenAI setting is required",
+      });
+    }
+  });
 
 export const testAiProviderSchema = z.object({
+  provider: z.enum(["google_gemini", "openai"]).default("google_gemini"),
   scope: z.enum(["all", "auth", "generation", "transcription"]).default("all"),
   apiKey: optionalApiKeyInputSchema,
   generationModel: modelIdSchema.optional(),
   transcriptionModel: modelIdSchema.optional(),
+  model: modelIdSchema.optional(),
 });
 
 export const listModelsInputSchema = z.object({
+  provider: z.enum(["google_gemini", "openai"]).default("google_gemini"),
   apiKey: optionalApiKeyInputSchema,
 });

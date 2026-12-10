@@ -5,6 +5,7 @@ import { testAiProviderSchema } from "@/lib/ai-provider-settings";
 import {
   requireAiAdmin,
   runAdminGeminiConnectionTest,
+  runAdminOpenAiConnectionTest,
   type AiSettingsServerDeps,
 } from "@/lib/ai-provider-settings.server";
 
@@ -48,7 +49,10 @@ export async function handleAiProviderTestPost(
     );
   }
 
-  const { test, settings } = await runAdminGeminiConnectionTest(parsed.data, auth.user.id, deps);
+  const { test, settings } =
+    parsed.data.provider === "openai"
+      ? await runAdminOpenAiConnectionTest(parsed.data, auth.user.id, deps)
+      : await runAdminGeminiConnectionTest(parsed.data, auth.user.id, deps);
   return jsonNoStore({ ok: test.ok, test, settings }, 200);
 }
 

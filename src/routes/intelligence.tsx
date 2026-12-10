@@ -35,6 +35,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { toast } from "sonner";
+import { Dropdown } from "@/components/lv/Dropdown";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth";
 import { translate, useT, useUiLang, type T } from "@/lib/i18n";
@@ -1246,44 +1247,45 @@ export function IntelligenceWorkspace() {
             <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <Filter className="h-3.5 w-3.5" />
             </span>
-            <select
-              aria-label={t("უნარის ფილტრი")}
+            <Dropdown
+              label={t("უნარის ფილტრი")}
               value={filterSkill}
-              onChange={(e) => setFilterSkill(e.target.value as SkillDimension | "all")}
-              className="h-9 rounded-xl border border-border bg-secondary px-2.5 text-xs text-foreground"
-            >
-              <option value="all">{t("ყველა უნარი")}</option>
-              {SKILL_DIMENSIONS.map((sk) => (
-                <option key={sk} value={sk}>
-                  {t(SKILL_SHORT_KEY[sk])}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setFilterSkill(v)}
+              className="h-9 rounded-xl border-border bg-secondary px-3 text-xs text-foreground"
+              options={[
+                { value: "all" as const, label: t("ყველა უნარი") },
+                ...SKILL_DIMENSIONS.map((sk) => ({
+                  value: sk,
+                  label: t(SKILL_SHORT_KEY[sk]),
+                })),
+              ]}
+            />
 
-            <select
-              aria-label={t("პერიოდის ფილტრი")}
+            <Dropdown
+              label={t("პერიოდის ფილტრი")}
               value={filterDays}
-              onChange={(e) => setFilterDays(e.target.value as "7" | "30" | "all")}
-              className="h-9 rounded-xl border border-border bg-secondary px-2.5 text-xs text-foreground"
-            >
-              <option value="7">{t("ბოლო 7 დღე")}</option>
-              <option value="30">{t("ბოლო 30 დღე")}</option>
-              <option value="all">{t("სრული ისტორია")}</option>
-            </select>
+              onChange={(v) => setFilterDays(v)}
+              className="h-9 rounded-xl border-border bg-secondary px-3 text-xs text-foreground"
+              options={[
+                { value: "7" as const, label: t("ბოლო 7 დღე") },
+                { value: "30" as const, label: t("ბოლო 30 დღე") },
+                { value: "all" as const, label: t("სრული ისტორია") },
+              ]}
+            />
 
-            <select
-              aria-label={t("წყაროს ფილტრი")}
+            <Dropdown
+              label={t("წყაროს ფილტრი")}
               value={filterSource}
-              onChange={(e) => setFilterSource(e.target.value as EvidenceSource | "all")}
-              className="h-9 rounded-xl border border-border bg-secondary px-2.5 text-xs text-foreground"
-            >
-              <option value="all">{t("ყველა წყარო")}</option>
-              {availableSources.map((src) => (
-                <option key={src} value={src}>
-                  {t(SOURCE_LABEL_KEY[src])}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setFilterSource(v)}
+              className="h-9 rounded-xl border-border bg-secondary px-3 text-xs text-foreground"
+              options={[
+                { value: "all" as const, label: t("ყველა წყარო") },
+                ...availableSources.map((src) => ({
+                  value: src,
+                  label: t(SOURCE_LABEL_KEY[src]),
+                })),
+              ]}
+            />
           </div>
         </div>
 

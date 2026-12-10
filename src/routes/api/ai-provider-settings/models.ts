@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { listModelsInputSchema } from "@/lib/ai-provider-settings";
 import {
   listAccessibleGeminiModels,
+  listAccessibleOpenAiModels,
   requireAiAdmin,
   resolveAdminCandidateApiKey,
   type AiSettingsServerDeps,
@@ -48,7 +49,8 @@ export async function handleAiProviderModelsPost(
     );
   }
 
-  const candidate = await resolveAdminCandidateApiKey(parsed.data.apiKey, deps);
+  const provider = parsed.data.provider;
+  const candidate = await resolveAdminCandidateApiKey(parsed.data.apiKey, deps, provider);
   if (!candidate.ok) {
     return jsonNoStore(
       {
@@ -61,7 +63,10 @@ export async function handleAiProviderModelsPost(
       503,
     );
   }
-  const listed = await listAccessibleGeminiModels(candidate.apiKey, deps);
+  const listed =
+    provider === "openai"
+      ? await listAccessibleOpenAiModels(candidate.apiKey, deps)
+      : await listAccessibleGeminiModels(candidate.apiKey, deps);
   if (!listed.ok) {
     const httpStatus =
       listed.status === "missing_credentials"
@@ -78,6 +83,7 @@ export async function handleAiProviderModelsPost(
     return jsonNoStore(
       {
         ok: false,
+        provider,
         status: listed.status,
         testedAt: listed.testedAt,
         message: listed.message,
@@ -90,6 +96,7 @@ export async function handleAiProviderModelsPost(
   return jsonNoStore(
     {
       ok: true,
+      provider,
       status: "connected",
       testedAt: listed.testedAt,
       models: listed.models,

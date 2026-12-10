@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftRight,
@@ -6,6 +7,7 @@ import {
   Brain,
   Dumbbell,
   FileCheck2,
+  Gamepad2,
   GraduationCap,
   Home,
   Library,
@@ -19,6 +21,16 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -37,6 +49,7 @@ const primaryLinks = [
   { to: "/lesson", label: "გაკვეთილი", icon: Sparkles },
   { to: "/vocabulary", label: "ლექსიკონი", icon: Library },
   { to: "/practice", label: "პრაქტიკა", icon: Dumbbell },
+  { to: "/games/wordquest", label: "WordQuest", icon: Gamepad2 },
   { to: "/intelligence", label: "ინტელექტი", icon: Brain },
   { to: "/library", label: "ბიბლიოთეკა", icon: ScrollText },
   { to: "/teacher", label: "მასწავლებელი", icon: GraduationCap },
@@ -58,6 +71,8 @@ const allLinks = [...primaryLinks, ...secondaryLinks];
 const MOBILE_DIRECT = new Set<string>(["/lesson"]);
 
 const MOBILE_MENU_LINKS = [
+  { to: "/games/wordquest", label: "WordQuest", icon: Gamepad2 },
+  { to: "/lesson", label: "გაკვეთილი", icon: Sparkles },
   { to: "/passport", label: "ენის პასპორტი", icon: FileCheck2 },
   { to: "/missions", label: "მისიები", icon: MapPin },
   { to: "/intelligence", label: "ინტელექტი", icon: Brain },
@@ -71,6 +86,7 @@ const MOBILE_MENU_LINKS = [
 ] as const;
 
 const TABLET_LINKS = new Set<string>([
+  "/games/wordquest",
   "/lesson",
   "/intelligence",
   "/passport",
@@ -83,16 +99,29 @@ const TABLET_LINKS = new Set<string>([
 export function SiteHeader() {
   const t = useT();
   const navigate = useNavigate();
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
 
-  const handleLogout = async () => {
-    const { error } = await supabase.auth.signOut();
+  const requestLogout = () => {
+    setLogoutConfirmOpen(true);
+  };
 
-    if (error) {
-      console.error("Logout error:", error.message);
-      return;
+  const handleConfirmLogout = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      const { error } = await supabase.auth.signOut();
+
+      if (error) {
+        console.error("Logout error:", error.message);
+        return;
+      }
+
+      setLogoutConfirmOpen(false);
+      await navigate({ to: "/auth" });
+    } finally {
+      setSigningOut(false);
     }
-
-    await navigate({ to: "/auth" });
   };
 
   return (
@@ -145,11 +174,12 @@ export function SiteHeader() {
 
         <div className="flex items-center justify-between gap-1.5 border-t border-border px-3 py-3">
           <button
-            onClick={handleLogout}
+            type="button"
+            onClick={requestLogout}
             className="flex items-center gap-2 rounded-lg px-2 py-2 text-sm text-muted-foreground hover:bg-secondary hover:text-destructive"
           >
             <LogOut className="h-4 w-4" />
-            <span>გასვლა</span>
+            <span>{t("გასვლა")}</span>
           </button>
 
           <CourseSwitch />
@@ -161,18 +191,18 @@ export function SiteHeader() {
       </aside>
 
       {/* Mobile & Tablet header */}
-      <header className="sticky top-0 z-40 border-b border-border bg-sidebar/90 backdrop-blur-xl lg:hidden print:hidden">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:h-12 sm:gap-3 sm:px-4">
-          <Link to="/" className="flex min-h-10 shrink-0 items-center gap-2">
+      <header className="fixed inset-x-0 top-0 z-40 transform-gpu border-b border-border bg-sidebar/95 pt-[env(safe-area-inset-top)] backdrop-blur-xl lg:hidden print:hidden">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-1.5 px-3 pe-3.5 sm:h-12 sm:gap-3 sm:px-4">
+          <Link to="/" className="flex min-h-10 min-w-0 shrink items-center gap-1.5 min-[390px]:gap-2">
             <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-gold font-display text-base font-extrabold text-primary-foreground shadow-glow">
               {t("ლ")}
             </span>
-            <span className="whitespace-nowrap font-display text-[15px] font-semibold tracking-tight sm:text-lg">
+            <span className="truncate font-display text-[14px] font-semibold tracking-tight min-[390px]:text-[15px] sm:text-lg">
               LinguaVision
             </span>
           </Link>
 
-          <nav className="flex min-w-0 items-center gap-1">
+          <nav className="flex shrink-0 items-center gap-0.5 min-[390px]:gap-1">
             {allLinks.map(({ to, label, icon: Icon }) => (
               <Link
                 key={to}
@@ -182,11 +212,11 @@ export function SiteHeader() {
                 title={t(label)}
                 className={`${
                   MOBILE_DIRECT.has(to)
-                    ? "grid"
+                    ? "hidden min-[400px]:grid"
                     : TABLET_LINKS.has(to)
                       ? "hidden sm:grid"
                       : "hidden md:grid"
-                } h-10 w-10 place-items-center rounded-xl text-sm text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground data-[status=active]:bg-secondary data-[status=active]:text-primary sm:h-9 sm:w-9`}
+                } h-9 w-9 place-items-center rounded-xl text-sm text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground data-[status=active]:bg-secondary data-[status=active]:text-primary sm:h-9 sm:w-9`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
               </Link>
@@ -195,7 +225,7 @@ export function SiteHeader() {
             <DropdownMenu>
               <DropdownMenuTrigger
                 aria-label={t("მთავარი ნავიგაცია")}
-                className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground data-[state=open]:bg-secondary data-[state=open]:text-foreground sm:hidden"
+                className="grid h-10 w-9 shrink-0 place-items-center rounded-xl text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground data-[state=open]:bg-secondary data-[state=open]:text-foreground sm:hidden"
               >
                 <MoreHorizontal className="h-4 w-4" />
               </DropdownMenuTrigger>
@@ -218,11 +248,11 @@ export function SiteHeader() {
                 ))}
 
                 <DropdownMenuItem
-                  onSelect={handleLogout}
+                  onSelect={requestLogout}
                   className="cursor-pointer rounded-xl px-3 py-2.5 text-destructive"
                 >
                   <LogOut className="h-4 w-4 shrink-0" />
-                  <span>გასვლა</span>
+                  <span>{t("გასვლა")}</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -232,16 +262,43 @@ export function SiteHeader() {
             <ThemeToggle />
 
             <button
-              onClick={handleLogout}
-              aria-label="გასვლა"
-              title="გასვლა"
-              className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-secondary hover:text-destructive sm:h-9 sm:w-9"
+              type="button"
+              onClick={requestLogout}
+              aria-label={t("გასვლა")}
+              title={t("გასვლა")}
+              className="ms-0.5 me-0.5 grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-border/60 bg-secondary/50 text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive active:scale-95 sm:h-9 sm:w-9"
             >
               <LogOut className="h-4 w-4" />
             </button>
           </nav>
         </div>
       </header>
+
+      <AlertDialog open={logoutConfirmOpen} onOpenChange={setLogoutConfirmOpen}>
+        <AlertDialogContent className="max-w-sm rounded-3xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("აპლიკაციიდან გასვლა?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("ნამდვილად გსურთ აპლიკაციიდან გასვლა?")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="rounded-xl" disabled={signingOut}>
+              {t("გაუქმება")}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={signingOut}
+              onClick={(ev) => {
+                ev.preventDefault();
+                void handleConfirmLogout();
+              }}
+              className="rounded-xl bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {signingOut ? t("გასვლა...") : t("გასვლა")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
-                }
+}

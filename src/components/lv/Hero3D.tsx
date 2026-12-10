@@ -57,11 +57,11 @@ interface OrbitSpec {
   color: string;
 }
 
-// Three restrained, open-framing orbital rings with clear depth contrast (champagne gold & cool white)
+// Three luminous orbital rings with clear depth contrast (champagne gold & starlight)
 const ORBIT_SPECS: OrbitSpec[] = [
-  { radius: 1.98, tiltX: 1.32, tiltY: 0.16, tiltZ: 0.36, precessSpeed: 0.018, travelSpeed: 0.2, tubeRadius: 0.003, opacity: 0.38, color: "#E8C783" },
-  { radius: 2.14, tiltX: 1.72, tiltY: -0.22, tiltZ: -0.34, precessSpeed: -0.014, travelSpeed: -0.16, tubeRadius: 0.0026, opacity: 0.28, color: "#EDF2FA" },
-  { radius: 2.29, tiltX: 1.05, tiltY: 0.38, tiltZ: -0.58, precessSpeed: 0.01, travelSpeed: 0.12, tubeRadius: 0.0022, opacity: 0.22, color: "#C9A96E" },
+  { radius: 1.98, tiltX: 1.32, tiltY: 0.16, tiltZ: 0.36, precessSpeed: 0.018, travelSpeed: 0.2, tubeRadius: 0.0048, opacity: 0.64, color: "#F7D98C" },
+  { radius: 2.14, tiltX: 1.72, tiltY: -0.22, tiltZ: -0.34, precessSpeed: -0.014, travelSpeed: -0.16, tubeRadius: 0.004, opacity: 0.48, color: "#E8F0FF" },
+  { radius: 2.29, tiltX: 1.05, tiltY: 0.38, tiltZ: -0.58, precessSpeed: 0.01, travelSpeed: 0.12, tubeRadius: 0.0034, opacity: 0.42, color: "#E3B965" },
 ];
 
 interface OrbitTraveler {
@@ -783,18 +783,18 @@ export default function Hero3D() {
     <div
       dir="ltr"
       data-testid="hero-globe"
-      className="relative h-full w-full select-none overflow-hidden rounded-3xl"
+      className="relative h-full w-full select-none overflow-hidden rounded-3xl border border-primary/25 bg-[radial-gradient(circle_at_50%_46%,#13264D_0%,#0A1328_58%,#060B18_100%)] shadow-[0_24px_56px_-22px_rgba(7,12,28,0.65)] dark:border-primary/20"
       style={{ touchAction: "pan-y" }}
       aria-label="LinguaVision interactive 3D language globe connecting Hebrew and Georgian"
     >
-      {/* Subtle deep-sapphire & champagne-gold atmospheric backdrop behind Earth */}
+      {/* Deep-sapphire cosmic nebula & champagne-gold atmospheric glow behind Earth */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(34,76,148,0.22)_0%,rgba(14,24,48,0.12)_48%,transparent_72%)]"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_48%,rgba(44,96,184,0.34)_0%,rgba(16,32,68,0.28)_46%,rgba(5,9,20,0.45)_100%)]"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute left-1/2 top-1/2 h-44 w-44 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(232,199,131,0.12)_0%,transparent_70%)] sm:h-64 sm:w-64"
+        className="pointer-events-none absolute left-1/2 top-1/2 h-48 w-48 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(245,214,142,0.2)_0%,transparent_72%)] sm:h-72 sm:w-72"
       />
 
       {/* Isolated WebGL mount OR clean SVG fallback */}
@@ -941,9 +941,9 @@ function FallbackGlobeSVG({ reducedMotion: _reducedMotion }: { reducedMotion: bo
           ry="42"
           transform="rotate(-22 160 160)"
           fill="none"
-          stroke="#E8C783"
-          strokeOpacity="0.4"
-          strokeWidth="0.9"
+          stroke="#F7D98C"
+          strokeOpacity="0.68"
+          strokeWidth="1.2"
         />
         <ellipse
           cx="160"
@@ -952,9 +952,9 @@ function FallbackGlobeSVG({ reducedMotion: _reducedMotion }: { reducedMotion: bo
           ry="48"
           transform="rotate(28 160 160)"
           fill="none"
-          stroke="#EDF2FA"
-          strokeOpacity="0.24"
-          strokeWidth="0.8"
+          stroke="#DCE8FF"
+          strokeOpacity="0.46"
+          strokeWidth="1"
         />
       </svg>
     </div>

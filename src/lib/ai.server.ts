@@ -9,7 +9,7 @@ import {
   DEFAULT_TRANSCRIPTION_MODEL,
   resolveGenerationFallbackModel,
 } from "./ai-provider-settings";
-import { resolveRuntimeGeminiConfig } from "./ai-provider-settings.server";
+import { resolveRuntimeAiConfig } from "./ai-provider-settings.server";
 
 type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 export type Msg = { role: "system" | "user" | "assistant"; content: string | Part[] };
@@ -63,6 +63,7 @@ export type GeminiClientLike = Pick<GoogleGenAI, "interactions" | "models">;
 let cachedStandardClient: { key: string; client: GoogleGenAI } | null = null;
 let cachedAudioClient: { key: string; client: GoogleGenAI } | null = null;
 let testClientOverride: ((kind: "standard" | "audio") => GeminiClientLike) | null = null;
+let openAiFetchOverride: typeof fetch | null = null;
 const unhealthyPrimaryUntil = new Map<string, number>();
 
 export function setGeminiClientOverrideForTests(
@@ -70,6 +71,10 @@ export function setGeminiClientOverrideForTests(
 ) {
   testClientOverride = factory;
   unhealthyPrimaryUntil.clear();
+}
+
+export function setOpenAiFetchOverrideForTests(fetcher: typeof fetch | null) {
+  openAiFetchOverride = fetcher;
 }
 
 export function resetUnhealthyPrimaryCooldownForTests() {
@@ -115,7 +120,7 @@ export function isGeminiConfigured(): boolean {
 
 /** Backwards-compatible alias for server callers checking AI readiness. */
 export function isAiGatewayConfigured(): boolean {
-  return isGeminiConfigured();
+  return Boolean(getGeminiApiKey() || process.env["OPENAI_API_KEY"]?.trim());
 }
 
 function getClient(
@@ -153,12 +158,12 @@ function getClient(
 }
 
 type ResolvedRuntimeConfig = Extract<
-  Awaited<ReturnType<typeof resolveRuntimeGeminiConfig>>,
+  Awaited<ReturnType<typeof resolveRuntimeAiConfig>>,
   { ok: true }
 >;
 
 async function resolveRuntimeConfigOrThrow(): Promise<ResolvedRuntimeConfig> {
-  const runtime = await resolveRuntimeGeminiConfig();
+  const runtime = await resolveRuntimeAiConfig();
   if (!runtime.ok) {
     throw new GeminiAdapterError("unconfigured", runtime.message);
   }
@@ -726,10 +731,207 @@ async function generateTextWithInteractionsOrModelsFallback(
   return text;
 }
 
+// ---- OpenAI Runtime Execution & Streaming ----
+
+function mapOpenAiHttpError(status: number, code: string, message: string): GeminiAdapterError {
+  if (status === 401 || status === 403 || code === "invalid_api_key") {
+    return new GeminiAdapterError("unconfigured", message || "OpenAI authentication error", status);
+  }
+  if (status === 429 || code === "rate_limit_exceeded" || code === "insufficient_quota") {
+    return new GeminiAdapterError("rate_limited", message || "OpenAI rate limit reached", status);
+  }
+  if (status === 402) {
+    return new GeminiAdapterError("credits", message || "OpenAI credits exhausted", status);
+  }
+  if (status === 408 || status === 504) {
+    return new GeminiAdapterError("timeout", message || "OpenAI request timed out", status);
+  }
+  return new GeminiAdapterError("unavailable", message || `OpenAI HTTP ${status}`, status);
+}
+
+function toOpenAiMessages(messages: Msg[]) {
+  return messages.map((m) => ({
+    role: m.role,
+    content: typeof m.content === "string"
+      ? m.content
+      : m.content.map((p) =>
+          p.type === "text"
+            ? { type: "text" as const, text: p.text }
+            : { type: "image_url" as const, image_url: { url: p.image_url.url } },
+        ),
+  }));
+}
+
+async function runOpenAiChat(
+  apiKey: string,
+  model: string,
+  messages: Msg[],
+  responseFormat: "text" | "json_object" | { name: string; schema: Record<string, unknown> },
+  opts?: GenerationExecutionOpts,
+): Promise<{ text: string; error: AiErrorCode | null }> {
+  const fetcher = openAiFetchOverride ?? fetch;
+  const timeoutMs = opts?.timeoutMs ?? DEFAULT_GENERATION_ATTEMPT_TIMEOUT_MS;
+  const openAiMsgs = toOpenAiMessages(messages);
+
+  const buildBody = (fmt: typeof responseFormat) => ({
+    model,
+    messages: openAiMsgs,
+    ...(fmt === "json_object"
+      ? { response_format: { type: "json_object" } }
+      : typeof fmt === "object"
+        ? {
+            response_format: {
+              type: "json_schema",
+              json_schema: { name: fmt.name || "response", schema: fmt.schema, strict: false },
+            },
+          }
+        : {}),
+  });
+
+  try {
+    const runAttempt = async (fmt: typeof responseFormat) =>
+      runWithAttemptTimeout(timeoutMs, opts?.signal, async (attemptSignal) => {
+        const res = await fetcher("https://api.openai.com/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify(buildBody(fmt)),
+          signal: attemptSignal,
+        });
+        const payload = (await res.json().catch(() => ({}))) as {
+          choices?: Array<{ message?: { content?: string | null } }>;
+          error?: { code?: string; message?: string };
+        };
+        if (!res.ok) {
+          throw mapOpenAiHttpError(
+            res.status,
+            payload.error?.code ?? "",
+            payload.error?.message || `HTTP ${res.status}`,
+          );
+        }
+        const text = (payload.choices?.[0]?.message?.content ?? "").trim();
+        if (!text) {
+          throw new GeminiAdapterError("unavailable", "Empty OpenAI response");
+        }
+        return text;
+      });
+
+    try {
+      const text = await runAttempt(responseFormat);
+      return { text, error: null };
+    } catch (err) {
+      if (
+        responseFormat !== "text" &&
+        err instanceof GeminiAdapterError &&
+        err.httpStatus === 400 &&
+        !opts?.signal?.aborted
+      ) {
+        const fallbackFmt = typeof responseFormat === "object" ? "json_object" : "text";
+        const text = await runAttempt(fallbackFmt);
+        return { text, error: null };
+      }
+      throw err;
+    }
+  } catch (e) {
+    return { text: "", error: classifyAiError(e) };
+  }
+}
+
+async function* streamOpenAiStructuredDeltas(
+  apiKey: string,
+  model: string,
+  name: string,
+  schema: Record<string, unknown>,
+  instructions: string,
+  input: string,
+  opts?: GenerationExecutionOpts,
+): AsyncGenerator<string, void, void> {
+  const fetcher = openAiFetchOverride ?? fetch;
+  const ctrl = new AbortController();
+  const onCallerAbort = () => ctrl.abort();
+  opts?.signal?.addEventListener("abort", onCallerAbort, { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (opts?.timeoutMs) {
+    timer = setTimeout(() => ctrl.abort(), opts.timeoutMs);
+  }
+
+  try {
+    const res = await fetcher("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        stream: true,
+        messages: [
+          { role: "system", content: instructions },
+          { role: "user", content: input },
+        ],
+        response_format: {
+          type: "json_schema",
+          json_schema: { name: name || "response", schema, strict: false },
+        },
+      }),
+      signal: ctrl.signal,
+    });
+
+    if (!res.ok) {
+      const payload = (await res.json().catch(() => ({}))) as {
+        error?: { code?: string; message?: string };
+      };
+      throw mapOpenAiHttpError(
+        res.status,
+        payload.error?.code ?? "",
+        payload.error?.message || `HTTP ${res.status}`,
+      );
+    }
+
+    if (!res.body) {
+      throw new GeminiAdapterError("unavailable", "OpenAI stream response has no body");
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      if (opts?.signal?.aborted) {
+        throw new GeminiAdapterError("cancelled", "cancelled");
+      }
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith("data:")) continue;
+        const dataStr = line.slice(5).trim();
+        if (!dataStr || dataStr === "[DONE]") continue;
+        try {
+          const chunk = JSON.parse(dataStr) as {
+            choices?: Array<{ delta?: { content?: string | null } }>;
+          };
+          const delta = chunk.choices?.[0]?.delta?.content;
+          if (typeof delta === "string" && delta.length > 0) {
+            yield delta;
+          }
+        } catch {
+          // Ignore malformed SSE chunk line
+        }
+      }
+    }
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    opts?.signal?.removeEventListener("abort", onCallerAbort);
+  }
+}
+
 /**
- * Plain-text or multimodal generation using the official Google GenAI SDK.
- * Uses Gemini Interactions API for text/chat and models.generateContent for schema-less
- * JSON-object mode (where Interactions API requires an explicit response_format schema).
+ * Plain-text or multimodal generation using the active AI provider (Gemini by default, or OpenAI when configured).
  */
 export async function runGemini(
   messages: Msg[],
@@ -737,15 +939,51 @@ export async function runGemini(
   opts?: GenerationExecutionOpts,
 ): Promise<{ text: string; error: string | null }> {
   try {
-    const runtime = opts?.client ? null : await resolveRuntimeConfigOrThrow();
-    const client = getClient("standard", opts?.client, runtime?.apiKey);
-    const primaryModel = runtime?.generationModel || getGeminiModel();
-    const fallbackModel = runtime?.generationFallbackModel || getGeminiFallbackModel(primaryModel);
+    const useInjectedGemini = Boolean(opts?.client || testClientOverride);
+    const runtime = useInjectedGemini ? null : await resolveRuntimeConfigOrThrow();
+
+    if (runtime && runtime.activeProvider === "openai" && runtime.openai.apiKey) {
+      const openAiRes = await runOpenAiChat(
+        runtime.openai.apiKey,
+        runtime.openai.model,
+        messages,
+        json ? "json_object" : "text",
+        opts,
+      );
+      if (!openAiRes.error) {
+        logAiDiagnostic("info", "generation_completed", {
+          op: opts?.operation ?? (json ? "runGemini:json" : "runGemini:text"),
+          provider: "openai",
+          modelUsed: runtime.openai.model,
+          responseLength: openAiRes.text.length,
+        });
+        return { text: openAiRes.text, error: null };
+      }
+      const canFallbackToGemini =
+        runtime.openai.fallbackToGemini &&
+        Boolean(runtime.gemini.apiKey) &&
+        openAiRes.error !== "unconfigured" &&
+        openAiRes.error !== "credits" &&
+        openAiRes.error !== "cancelled";
+      if (!canFallbackToGemini) {
+        return { text: "", error: openAiRes.error };
+      }
+      logAiDiagnostic("warn", "openai_fallback_to_gemini", {
+        op: opts?.operation ?? "runGemini",
+        reason: openAiRes.error,
+        openaiModel: runtime.openai.model,
+        geminiModel: runtime.gemini.generationModel,
+      });
+    }
+
+    const client = getClient("standard", opts?.client, runtime?.gemini.apiKey);
+    const primaryModel = runtime?.gemini.generationModel || getGeminiModel();
+    const fallbackModel = runtime?.gemini.generationFallbackModel || getGeminiFallbackModel(primaryModel);
 
     if (runtime) {
       logAiDiagnostic("info", "runtime_config_resolved", {
         op: opts?.operation ?? (json ? "runGemini:json" : "runGemini:text"),
-        source: runtime.source,
+        source: runtime.gemini.source,
         primaryModel,
         fallbackModel,
       });
@@ -834,17 +1072,50 @@ export async function runGemini(
   }
 }
 
-/** Direct plain-text response helper via Gemini Interactions API (with generateContent compatibility fallback). */
+/** Direct plain-text response helper via active provider (Gemini Interactions API or OpenAI). */
 export async function runText(
   instructions: string,
   input: string,
   opts?: GenerationExecutionOpts,
 ): Promise<{ text: string; error: AiErrorCode | null }> {
   try {
-    const runtime = opts?.client ? null : await resolveRuntimeConfigOrThrow();
-    const client = getClient("standard", opts?.client, runtime?.apiKey);
-    const primaryModel = runtime?.generationModel || getGeminiModel();
-    const fallbackModel = runtime?.generationFallbackModel || getGeminiFallbackModel(primaryModel);
+    const useInjectedGemini = Boolean(opts?.client || testClientOverride);
+    const runtime = useInjectedGemini ? null : await resolveRuntimeConfigOrThrow();
+
+    if (runtime && runtime.activeProvider === "openai" && runtime.openai.apiKey) {
+      const openAiRes = await runOpenAiChat(
+        runtime.openai.apiKey,
+        runtime.openai.model,
+        [
+          { role: "system", content: instructions },
+          { role: "user", content: input },
+        ],
+        "text",
+        opts,
+      );
+      if (!openAiRes.error) {
+        return openAiRes;
+      }
+      const canFallbackToGemini =
+        runtime.openai.fallbackToGemini &&
+        Boolean(runtime.gemini.apiKey) &&
+        openAiRes.error !== "unconfigured" &&
+        openAiRes.error !== "credits" &&
+        openAiRes.error !== "cancelled";
+      if (!canFallbackToGemini) {
+        return openAiRes;
+      }
+      logAiDiagnostic("warn", "openai_fallback_to_gemini", {
+        op: opts?.operation ?? "runText",
+        reason: openAiRes.error,
+        openaiModel: runtime.openai.model,
+        geminiModel: runtime.gemini.generationModel,
+      });
+    }
+
+    const client = getClient("standard", opts?.client, runtime?.gemini.apiKey);
+    const primaryModel = runtime?.gemini.generationModel || getGeminiModel();
+    const fallbackModel = runtime?.gemini.generationFallbackModel || getGeminiFallbackModel(primaryModel);
     const contents = [{ role: "user" as const, parts: [{ text: input }] }];
 
     const res = await executeGenerationWithRetryAndFallback(
@@ -879,21 +1150,53 @@ export async function runText(
 }
 
 /**
- * Structured JSON answer via Gemini Interactions API (`response_format` JSON Schema).
- * Never fabricates responses when GEMINI_API_KEY is missing or the API errors.
+ * Structured JSON answer via active provider (Gemini Interactions API or OpenAI structured completions).
  */
 export async function runStructured<T>(
-  _name: string,
+  name: string,
   schema: Record<string, unknown>,
   instructions: string,
   input: string,
   opts?: GenerationExecutionOpts,
 ): Promise<{ data: T | null; error: AiErrorCode | null }> {
   try {
-    const runtime = opts?.client ? null : await resolveRuntimeConfigOrThrow();
-    const client = getClient("standard", opts?.client, runtime?.apiKey);
-    const primaryModel = runtime?.generationModel || getGeminiModel();
-    const fallbackModel = runtime?.generationFallbackModel || getGeminiFallbackModel(primaryModel);
+    const useInjectedGemini = Boolean(opts?.client || testClientOverride);
+    const runtime = useInjectedGemini ? null : await resolveRuntimeConfigOrThrow();
+
+    if (runtime && runtime.activeProvider === "openai" && runtime.openai.apiKey) {
+      const openAiRes = await runOpenAiChat(
+        runtime.openai.apiKey,
+        runtime.openai.model,
+        [
+          { role: "system", content: instructions },
+          { role: "user", content: input },
+        ],
+        { name, schema },
+        opts,
+      );
+      if (!openAiRes.error) {
+        const parsed = parseJson<T>(openAiRes.text);
+        if (parsed) return { data: parsed, error: null };
+      }
+      const errCode = openAiRes.error ?? "unavailable";
+      const canFallbackToGemini =
+        runtime.openai.fallbackToGemini &&
+        Boolean(runtime.gemini.apiKey) &&
+        errCode !== "unconfigured" &&
+        errCode !== "credits" &&
+        errCode !== "cancelled";
+      if (!canFallbackToGemini) {
+        return { data: null, error: errCode };
+      }
+      logAiDiagnostic("warn", "openai_fallback_to_gemini", {
+        op: opts?.operation ?? "runStructured",
+        reason: errCode,
+      });
+    }
+
+    const client = getClient("standard", opts?.client, runtime?.gemini.apiKey);
+    const primaryModel = runtime?.gemini.generationModel || getGeminiModel();
+    const fallbackModel = runtime?.gemini.generationFallbackModel || getGeminiFallbackModel(primaryModel);
 
     const res = await executeGenerationWithRetryAndFallback(
       primaryModel,
@@ -928,22 +1231,57 @@ export async function runStructured<T>(
 }
 
 /**
- * Genuine incremental Gemini Interactions API stream (`stream: true`),
- * yielding raw text deltas directly as Google's SSE stream emits them.
- * Retries 503 errors up to 2 times with exponential backoff and falls back to the configured
- * fallback model if the primary model fails before emitting output.
+ * Genuine incremental structured stream from the active provider (Gemini Interactions API or OpenAI Chat SSE).
  */
 export async function* streamStructuredDeltas(
-  _name: string,
+  name: string,
   schema: Record<string, unknown>,
   instructions: string,
   input: string,
   opts?: GenerationExecutionOpts,
 ): AsyncGenerator<string, void, void> {
-  const runtime = opts?.client ? null : await resolveRuntimeConfigOrThrow();
-  const client = getClient("standard", opts?.client, runtime?.apiKey);
-  const primaryModel = runtime?.generationModel || getGeminiModel();
-  const fallbackModel = runtime?.generationFallbackModel || getGeminiFallbackModel(primaryModel);
+  const useInjectedGemini = Boolean(opts?.client || testClientOverride);
+  const runtime = useInjectedGemini ? null : await resolveRuntimeConfigOrThrow();
+
+  if (runtime && runtime.activeProvider === "openai" && runtime.openai.apiKey) {
+    let yieldedOpenAiText = false;
+    try {
+      for await (const delta of streamOpenAiStructuredDeltas(
+        runtime.openai.apiKey,
+        runtime.openai.model,
+        name,
+        schema,
+        instructions,
+        input,
+        opts,
+      )) {
+        yieldedOpenAiText = true;
+        yield delta;
+      }
+      return;
+    } catch (e) {
+      const code = classifyAiError(e);
+      const canFallbackToGemini =
+        !yieldedOpenAiText &&
+        !opts?.signal?.aborted &&
+        runtime.openai.fallbackToGemini &&
+        Boolean(runtime.gemini.apiKey) &&
+        code !== "unconfigured" &&
+        code !== "credits" &&
+        code !== "cancelled";
+      if (!canFallbackToGemini) {
+        throw e;
+      }
+      logAiDiagnostic("warn", "openai_stream_fallback_to_gemini", {
+        op: opts?.operation ?? "streamStructuredDeltas",
+        reason: code,
+      });
+    }
+  }
+
+  const client = getClient("standard", opts?.client, runtime?.gemini.apiKey);
+  const primaryModel = runtime?.gemini.generationModel || getGeminiModel();
+  const fallbackModel = runtime?.gemini.generationFallbackModel || getGeminiFallbackModel(primaryModel);
   const candidateModels =
     fallbackModel && fallbackModel !== primaryModel ? [primaryModel, fallbackModel] : [primaryModel];
   const baseDelayMs = opts?.retryBaseDelayMs ?? DEFAULT_503_BACKOFF_BASE_MS;
@@ -1059,7 +1397,7 @@ export async function transcribeAudioAi(
 ): Promise<{ transcript: string; error: AiErrorCode | null }> {
   try {
     const runtime = opts?.client ? null : await resolveRuntimeConfigOrThrow();
-    const audioClient = getClient("audio", opts?.client, runtime?.apiKey);
+    const audioClient = getClient("audio", opts?.client, runtime?.gemini.apiKey);
     const langHint =
       language === "he"
         ? "Hebrew"
@@ -1074,7 +1412,7 @@ export async function transcribeAudioAi(
 
     const interaction = await audioClient.interactions.create(
       {
-        model: runtime?.transcriptionModel || getGeminiTranscribeModel(),
+        model: runtime?.gemini.transcriptionModel || getGeminiTranscribeModel(),
         store: false,
         input: [
           {

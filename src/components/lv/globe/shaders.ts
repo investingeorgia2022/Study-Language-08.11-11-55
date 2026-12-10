@@ -118,8 +118,8 @@ export function createDepthOrbitMaterial(colorHex: string, opacity: number, radi
         vec3 camDir = normalize(cameraPosition);
         float depthProj = dot(vWorldPos, camDir);
         float frontFactor = smoothstep(-uRadius * 0.72, uRadius * 0.62, depthProj);
-        float alpha = uOpacity * mix(0.08, 1.0, frontFactor);
-        vec3 col = mix(uColor * 0.62, uColor * 1.05, frontFactor);
+        float alpha = uOpacity * mix(0.16, 1.0, frontFactor);
+        vec3 col = mix(uColor * 0.72, uColor * 1.15, frontFactor);
         gl_FragColor = vec4(col, alpha);
       }
     `,

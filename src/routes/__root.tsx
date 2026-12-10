@@ -42,7 +42,7 @@ function NotFoundComponent() {
   const t = useT();
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
+    <div className="flex min-h-dvh items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-7xl font-bold text-foreground">404</h1>
         <h2 className="mt-4 text-xl font-semibold text-foreground">
@@ -70,7 +70,7 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
   const t = useT();
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
+    <div className="flex min-h-dvh items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
           {t("გვერდი ვერ ჩაიტვირთა")}
@@ -133,7 +133,7 @@ export const Route = createRootRouteWithContext<{
     return {
       meta: [
         { charSet: "utf-8" },
-        { name: "viewport", content: "width=device-width, initial-scale=1" },
+        { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
         { title },
         { name: "description", content: description },
         { property: "og:title", content: title },
@@ -318,7 +318,7 @@ function RootComponent() {
       <QueryClientProvider client={queryClient}>
         <LangProvider initial={uiLang}>
           <main
-            className="flex min-h-screen items-center justify-center bg-background"
+            className="flex min-h-dvh items-center justify-center bg-background"
             aria-busy="true"
           >
             <div className="text-sm text-muted-foreground">
@@ -336,7 +336,7 @@ function RootComponent() {
       <LangProvider initial={uiLang}>
         <SiteHeader />
 
-        <div className="min-h-screen pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-0 lg:ps-60">
+        <div className="min-h-dvh pt-[calc(3.5rem+env(safe-area-inset-top))] pb-[calc(5.85rem+env(safe-area-inset-bottom))] sm:pt-[calc(3rem+env(safe-area-inset-top))] md:pb-0 lg:pt-0 lg:ps-60">
           <Outlet />
         </div>
 

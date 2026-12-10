@@ -1423,6 +1423,8 @@ export function mapActivityToSkill(act: Activity): SkillDimension {
     case "quiz":
     case "scramble":
     case "mission":
+    case "arcade":
+    case "wordquest":
       return "vocabulary";
     case "cloze":
     case "roots":

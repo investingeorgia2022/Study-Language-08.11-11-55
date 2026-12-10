@@ -129,7 +129,7 @@ function Chat({ user }: { user: User }) {
 
   return (
     <main className="mx-auto flex max-w-3xl flex-col px-3 pb-28 pt-4 sm:px-4 md:pb-8">
-      <header className="sticky top-11 z-30 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-3xl glass p-3">
+      <header className="sticky top-[calc(3.75rem+env(safe-area-inset-top))] z-30 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-3xl glass p-3 sm:top-[calc(3.25rem+env(safe-area-inset-top))] lg:top-3">
         <Button asChild size="icon" variant="ghost" className="min-h-11 min-w-11 rounded-full"><Link to="/exchange" search={{ tab: "chats" }} aria-label={t("უკან")}><ArrowLeft className="rtl:rotate-180" /></Link></Button>
         <div className="min-w-0">
           <p className="truncate font-semibold">{partner.display_name}</p>

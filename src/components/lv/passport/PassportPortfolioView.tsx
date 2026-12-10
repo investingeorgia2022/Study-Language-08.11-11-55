@@ -20,6 +20,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { Dropdown } from "@/components/lv/Dropdown";
 import { Button } from "@/components/ui/button";
 import { BAND_LABEL_KEY, CONFIDENCE_LABEL_KEY, SELF_LEVEL_LABEL_KEY, SKILL_LABEL_KEY, SKILL_SHORT_KEY, type ConfidenceLevel, type SkillBand, type SkillDimension } from "@/lib/intelligence";
 import { useT, useUiLang, type T } from "@/lib/i18n";
@@ -507,58 +508,50 @@ export function PassportPortfolioView({
           {/* Interactive Filters (hidden when printing) */}
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-secondary/40 p-3 print:hidden">
             <Filter className="h-4 w-4 text-subtle" />
-            <label className="sr-only" htmlFor="passport-filter-lang">
-              {t("ენა")}
-            </label>
-            <select
+            <Dropdown
               id="passport-filter-lang"
+              label={t("ენა")}
               value={filterLang}
-              onChange={(e) => setFilterLang(e.target.value as Lang | "all")}
-              className="rounded-xl border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
-            >
-              <option value="all">{t("ყველა ენა")}</option>
-              {snapshot.scope.targetLanguages.map((l) => (
-                <option key={l} value={l}>
-                  {TARGET_LANG_NAMES[l]}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setFilterLang(v)}
+              className="h-8 rounded-xl border-border bg-background px-3 text-xs text-foreground"
+              options={[
+                { value: "all" as const, label: t("ყველა ენა") },
+                ...snapshot.scope.targetLanguages.map((l) => ({
+                  value: l,
+                  label: TARGET_LANG_NAMES[l],
+                })),
+              ]}
+            />
 
-            <label className="sr-only" htmlFor="passport-filter-skill">
-              {t("უნარი")}
-            </label>
-            <select
+            <Dropdown
               id="passport-filter-skill"
+              label={t("უნარი")}
               value={filterSkill}
-              onChange={(e) => setFilterSkill(e.target.value as SkillDimension | "all")}
-              className="rounded-xl border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
-            >
-              <option value="all">{t("ყველა უნარი")}</option>
-              {(["vocabulary", "grammar", "reading", "listening", "writing", "speaking", "pronunciation", "pragmatic"] as SkillDimension[]).map(
-                (sk) => (
-                  <option key={sk} value={sk}>
-                    {t(SKILL_SHORT_KEY[sk])}
-                  </option>
-                ),
-              )}
-            </select>
+              onChange={(v) => setFilterSkill(v)}
+              className="h-8 rounded-xl border-border bg-background px-3 text-xs text-foreground"
+              options={[
+                { value: "all" as const, label: t("ყველა უნარი") },
+                ...(["vocabulary", "grammar", "reading", "listening", "writing", "speaking", "pronunciation", "pragmatic"] as SkillDimension[]).map((sk) => ({
+                  value: sk,
+                  label: t(SKILL_SHORT_KEY[sk]),
+                })),
+              ]}
+            />
 
-            <label className="sr-only" htmlFor="passport-filter-cat">
-              {t("კატეგორია")}
-            </label>
-            <select
+            <Dropdown
               id="passport-filter-cat"
+              label={t("კატეგორია")}
               value={filterCategory}
-              onChange={(e) => setFilterCategory(e.target.value as PassportEvidenceCategory | "all")}
-              className="rounded-xl border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
-            >
-              <option value="all">{t("ყველა კატეგორია")}</option>
-              {availableCategories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {t(CATEGORY_LABEL_KEY[cat])}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setFilterCategory(v)}
+              className="h-8 rounded-xl border-border bg-background px-3 text-xs text-foreground"
+              options={[
+                { value: "all" as const, label: t("ყველა კატეგორია") },
+                ...availableCategories.map((cat) => ({
+                  value: cat,
+                  label: t(CATEGORY_LABEL_KEY[cat]),
+                })),
+              ]}
+            />
 
             <span className="ms-auto text-xs tabular-nums text-subtle">
               {filteredTimeline.length} {t("ჩანაწერი")}

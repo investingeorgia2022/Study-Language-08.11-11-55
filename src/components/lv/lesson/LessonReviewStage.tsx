@@ -11,6 +11,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
+import { Dropdown } from "@/components/lv/Dropdown";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -529,18 +530,16 @@ export function LessonReviewStage({
                 <p className="mb-1.5 text-xs font-medium text-muted-foreground">
                   {t("სწავლის მიზანი")}
                 </p>
-                <select
+                <Dropdown
+                  label={t("სწავლის მიზანი")}
                   value={config.goal}
-                  aria-label={t("სწავლის მიზანი")}
-                  onChange={(e) => onConfigChange({ goal: e.target.value as LearningGoal })}
-                  className="h-8 w-full rounded-xl border border-border bg-secondary/60 px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                >
-                  {GOAL_OPTIONS.map((g) => (
-                    <option key={g.value} value={g.value}>
-                      {t(g.label)}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => onConfigChange({ goal: v })}
+                  className="h-9 w-full justify-between rounded-xl border-border bg-secondary/60 px-3 text-xs text-foreground"
+                  options={GOAL_OPTIONS.map((g) => ({
+                    value: g.value,
+                    label: t(g.label),
+                  }))}
+                />
               </div>
             </div>
 
