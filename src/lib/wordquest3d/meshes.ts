@@ -721,6 +721,61 @@ export function createLexiFox3D(
   tailTip.castShadow = true;
   tailPivot.add(tailBody, tailTip);
 
+  // Silky layered plume: individually tapered cream locks soften the tail tip
+  // silhouette and catch the island key light without expensive fur simulation.
+  const plumeLockGeo = reg.trackGeo(new THREE.ConeGeometry(0.075, 0.24, 7, 1));
+  const plumeLocks = new THREE.InstancedMesh(plumeLockGeo, creamMat, 18);
+  plumeLocks.name = "LexiTailCreamPlume";
+  plumeLocks.castShadow = true;
+  const plumeDummy = new THREE.Object3D();
+  for (let i = 0; i < 18; i++) {
+    const angle = (i / 18) * Math.PI * 2;
+    const along = 0.12 + (i % 3) * 0.055;
+    plumeDummy.position.set(
+      Math.cos(angle) * (0.105 + (i % 2) * 0.035),
+      0.22 + along * 0.45,
+      -0.51 - Math.sin(angle) * 0.09,
+    );
+    plumeDummy.rotation.set(-0.48 + Math.sin(angle) * 0.22, 0, Math.cos(angle) * 0.38);
+    const lockScale = 0.78 + (i % 4) * 0.09;
+    plumeDummy.scale.set(0.82, lockScale, 0.82);
+    plumeDummy.updateMatrix();
+    plumeLocks.setMatrixAt(i, plumeDummy.matrix);
+  }
+  plumeLocks.instanceMatrix.needsUpdate = true;
+  tailPivot.add(plumeLocks);
+
+  // Fine tactile whiskers and a small curved smile make the face read clearly
+  // at close camera distance, rather than as a smooth toy-like sphere.
+  const whiskerMat = reg.trackMat(
+    new THREE.MeshStandardMaterial({ color: "#78350f", roughness: 0.82, transparent: true, opacity: 0.72 }),
+  );
+  for (const side of [-1, 1] as const) {
+    for (let w = 0; w < 3; w++) {
+      const y = -0.105 + w * 0.035;
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.095, y, 0.31),
+        new THREE.Vector3(side * 0.19, y + (w - 1) * 0.018, 0.315),
+        new THREE.Vector3(side * (0.29 + w * 0.012), y + (w - 1) * 0.045, 0.29),
+      ]);
+      const whisker = new THREE.Mesh(
+        reg.trackGeo(new THREE.TubeGeometry(curve, 8, 0.0045, 5, false)),
+        whiskerMat,
+      );
+      headPivot.add(whisker);
+    }
+  }
+  const smileCurve = new THREE.QuadraticBezierCurve3(
+    new THREE.Vector3(-0.045, -0.145, 0.342),
+    new THREE.Vector3(0, -0.19, 0.355),
+    new THREE.Vector3(0.045, -0.145, 0.342),
+  );
+  const smile = new THREE.Mesh(
+    reg.trackGeo(new THREE.TubeGeometry(smileCurve, 10, 0.009, 6, false)),
+    darkFurMat,
+  );
+  headPivot.add(smile);
+
   // Golden-Cyan Dash Strike Slash Arc VFX (only visible when Lexi strikes!)
   const slashArc = new THREE.Mesh(
     reg.trackGeo(new THREE.RingGeometry(0.75, 1.38, 24, 1, -0.4, Math.PI * 0.95)),
