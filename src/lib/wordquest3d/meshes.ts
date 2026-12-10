@@ -420,33 +420,48 @@ export function createLexiFox3D(
   bodyPivot.position.y = 0.56;
   root.add(bodyPivot);
 
-  // Sculpted Flared Adventure Tunic Coat via LatheGeometry (organic waist taper & hem flare!)
-  const tunicProfile = [
+  // Smooth sculpted adventure tunic: spline-refined profile removes the lathe's faceted silhouette.
+  const tunicProfileControl = [
     new THREE.Vector2(0.01, -0.08),
     new THREE.Vector2(0.31, -0.07),
-    new THREE.Vector2(0.28, 0.06),
-    new THREE.Vector2(0.22, 0.19),
-    new THREE.Vector2(0.26, 0.42),
-    new THREE.Vector2(0.23, 0.56),
+    new THREE.Vector2(0.30, -0.015),
+    new THREE.Vector2(0.27, 0.075),
+    new THREE.Vector2(0.235, 0.19),
+    new THREE.Vector2(0.255, 0.36),
+    new THREE.Vector2(0.24, 0.49),
+    new THREE.Vector2(0.20, 0.56),
     new THREE.Vector2(0.01, 0.58),
   ];
-  const tunicBody = new THREE.Mesh(reg.trackGeo(new THREE.LatheGeometry(tunicProfile, 18)), tunicMat);
+  const tunicProfile = new THREE.SplineCurve(tunicProfileControl).getPoints(56);
+  const tunicGeo = reg.trackGeo(new THREE.LatheGeometry(tunicProfile, 48));
+  tunicGeo.computeVertexNormals();
+  const tunicBody = new THREE.Mesh(tunicGeo, tunicMat);
   tunicBody.castShadow = true;
   tunicBody.receiveShadow = true;
   bodyPivot.add(tunicBody);
 
   // Gold embroidered lower tunic trim ring
-  const tunicTrim = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.295, 0.018, 8, 22)), goldMat);
+  const tunicTrim = new THREE.Mesh(reg.trackGeo(new THREE.TorusGeometry(0.295, 0.018, 12, 40)), goldMat);
   tunicTrim.rotation.x = Math.PI / 2;
   tunicTrim.position.y = -0.04;
   bodyPivot.add(tunicTrim);
 
-  // Layered fluffy cream chest ruff above vest neckline
-  for (let r = 0; r < 3; r++) {
-    const tuff = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.145 - r * 0.015, 12, 10)), creamMat);
-    tuff.position.set((r - 1) * 0.085, 0.49 - Math.abs(r - 1) * 0.03, 0.14);
-    tuff.scale.set(0.92, 1.05, 0.72);
-    bodyPivot.add(tuff);
+  // Layered sculpted cream chest ruff: curved tapered locks rather than separate round blobs.
+  const ruffLocks = [
+    { x: -0.145, y: 0.455, z: 0.145, spread: -0.035, radius: 0.070 },
+    { x: -0.073, y: 0.485, z: 0.174, spread: -0.018, radius: 0.082 },
+    { x: 0, y: 0.49, z: 0.184, spread: 0, radius: 0.088 },
+    { x: 0.073, y: 0.485, z: 0.174, spread: 0.018, radius: 0.082 },
+    { x: 0.145, y: 0.455, z: 0.145, spread: 0.035, radius: 0.070 },
+  ];
+  for (const lock of ruffLocks) {
+    const tuft = new THREE.Mesh(createTaperedOrganicTube(reg, [
+      new THREE.Vector3(lock.x, lock.y + 0.075, lock.z - 0.012),
+      new THREE.Vector3(lock.x + lock.spread * 0.35, lock.y + 0.025, lock.z + 0.012),
+      new THREE.Vector3(lock.x + lock.spread, lock.y - 0.045, lock.z + 0.004),
+    ], [lock.radius * 0.72, lock.radius, 0.001], 16, 20), creamMat);
+    tuft.castShadow = true;
+    bodyPivot.add(tuft);
   }
 
   // Diagonal leather shoulder harness + utility belt + beveled gold buckle & hip pouches
