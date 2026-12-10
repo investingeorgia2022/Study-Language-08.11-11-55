@@ -538,9 +538,28 @@ export function createLexiFox3D(
   headPivot.position.set(0, 0.78, 0.04);
   bodyPivot.add(headPivot);
 
-  const cranium = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.32, 20, 16)), furMat);
-  cranium.scale.set(1.12, 0.96, 1.0);
+  // High-resolution sculpted fox cranium: deform a dense UV surface into a
+  // broad cheek / tapered muzzle silhouette (not a stack of primitive balls).
+  const craniumGeo = new THREE.SphereGeometry(0.32, 48, 36);
+  const craniumPos = craniumGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < craniumPos.count; i++) {
+    const x = craniumPos.getX(i);
+    const y = craniumPos.getY(i);
+    const z = craniumPos.getZ(i);
+    const front = Math.max(0, z / 0.32);
+    const cheekBand = Math.exp(-Math.pow((y + 0.085) / 0.15, 2)) * Math.exp(-Math.pow((Math.abs(x) - 0.17) / 0.12, 2));
+    const taper = 1 - 0.20 * Math.pow(front, 1.65);
+    craniumPos.setXYZ(
+      i,
+      x * 1.12 * taper * (1 + cheekBand * 0.10),
+      y * 0.96 - 0.025 * front * front + cheekBand * 0.012,
+      z + 0.105 * front * front,
+    );
+  }
+  craniumGeo.computeVertexNormals();
+  const cranium = new THREE.Mesh(reg.trackGeo(craniumGeo), furMat);
   cranium.castShadow = true;
+  cranium.receiveShadow = true;
   headPivot.add(cranium);
 
   // Fine sculpted fur silhouette: a single low-poly tuft mesh is instanced over
@@ -599,10 +618,16 @@ export function createLexiFox3D(
   }
 
   // Rounded Sculpted Muzzle (nasal bridge + cream whisker pads + chin + glossy button nose)
-  const muzzleBridge = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.088, 0.14, 8, 12)), creamMat);
-  muzzleBridge.rotation.x = Math.PI * 0.48;
-  muzzleBridge.position.set(0, -0.065, 0.27);
-  muzzleBridge.scale.set(1.05, 0.85, 1.0);
+  const muzzleBridge = new THREE.Mesh(
+    createTaperedOrganicTube(reg, [
+      new THREE.Vector3(0, -0.025, 0.17),
+      new THREE.Vector3(0, -0.055, 0.235),
+      new THREE.Vector3(0, -0.075, 0.305),
+      new THREE.Vector3(0, -0.07, 0.365),
+    ], [0.105, 0.092, 0.068, 0.035], 24, 32),
+    creamMat,
+  );
+  muzzleBridge.castShadow = true;
   headPivot.add(muzzleBridge);
 
   for (const side of [-1, 1] as const) {
