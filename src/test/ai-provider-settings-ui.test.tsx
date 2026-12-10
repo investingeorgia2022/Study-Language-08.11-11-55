@@ -205,4 +205,95 @@ describe("AiProviderSettingsCard UI (English & RTL Hebrew)", () => {
       expect(screen.getAllByText("מחובר").length).toBeGreaterThanOrEqual(3);
     });
   });
+
+  it("shows server session verification error (not unauthenticated sign-in prompt) when user is logged in but API returns 401", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          { ok: false, error: "unauthorized", message: "Invalid or expired session token." },
+          { status: 401 },
+        ),
+      ),
+    );
+
+    render(
+      <LangProvider initial="en">
+        <AiProviderSettingsCard />
+      </LangProvider>,
+    );
+
+    expect(await screen.findByText("Server session verification failed")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry check" })).toBeInTheDocument();
+    expect(screen.queryByText("Administrator sign-in is required.")).toBeNull();
+  });
+
+  it("renders signed-in user ID and supports one-time owner admin bootstrap when enabled by server", async () => {
+    let claimed = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/ai-provider-settings" && (!init?.method || init.method === "GET")) {
+        if (!claimed) {
+          return Response.json(
+            {
+              ok: false,
+              error: "forbidden",
+              message: "Administrator privileges are required.",
+              bootstrapAvailable: true,
+            },
+            { status: 403 },
+          );
+        }
+        return Response.json({
+          ok: true,
+          settings: {
+            provider: "google_gemini",
+            scope: "global",
+            hasStoredKey: false,
+            hasEnvKey: false,
+            credentialSource: "none",
+            maskedKey: null,
+            keyUpdatedAt: null,
+            generationModel: "gemini-4-hydrogen",
+            transcriptionModel: "gemini-3.5-transcribe",
+            persistence: { available: true, mode: "encrypted_store", missingConfig: [] },
+            lastTest: {
+              status: null,
+              testedAt: null,
+              message: null,
+              generation: null,
+              transcription: null,
+            },
+          },
+        });
+      }
+      if (url === "/api/ai-provider-settings/bootstrap-admin" && init?.method === "POST") {
+        claimed = true;
+        return Response.json({ ok: true, role: "admin" }, { status: 200 });
+      }
+      return Response.json({ ok: false }, { status: 404 });
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <LangProvider initial="en">
+        <AiProviderSettingsCard />
+      </LangProvider>,
+    );
+
+    expect(await screen.findByText("Permission denied")).toBeInTheDocument();
+    expect(screen.getByText("admin-1")).toBeInTheDocument();
+    expect(screen.getByText("One-time project owner activation")).toBeInTheDocument();
+
+    const secretInput = screen.getByLabelText("Activation secret code") as HTMLInputElement;
+    fireEvent.change(secretInput, { target: { value: "owner-bootstrap-secret-32-chars!" } });
+    fireEvent.click(screen.getByRole("button", { name: "Activate administrator access" }));
+
+    expect(await screen.findByText("Credentials")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/ai-provider-settings/bootstrap-admin",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
 });

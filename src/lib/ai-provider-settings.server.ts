@@ -3,7 +3,14 @@
 // - Fail-closed server-side Bearer JWT + administrator role enforcement
 // - Real Google Gemini API key authentication, model discovery, and per-model probing
 // - Never exposes full API keys, never falls back to plaintext DB or client storage, never logs secrets.
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  hkdfSync,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
 import { ApiError, GoogleGenAI, type Model } from "@google/genai";
 import { createClient } from "@supabase/supabase-js";
 import type { Json } from "@/integrations/supabase/types";
@@ -84,6 +91,9 @@ export type AiSettingsServerDeps = {
     | { ok: false; status: 401 | 503; error: "unauthorized" | "auth_unconfigured"; message: string }
   >;
   checkAdminTable?: (userId: string) => Promise<boolean>;
+  countAdminRows?: () => Promise<number | null>;
+  insertAdminRow?: (userId: string, note: string) => Promise<boolean>;
+  bootstrapSecret?: string;
   createGeminiClient?: (apiKey: string, apiVersion: "v1" | "v1beta") => GeminiProbeClient;
   now?: () => Date;
 };
@@ -422,73 +432,105 @@ async function verifySupabaseBearerUser(token: string): Promise<
   | { ok: true; user: VerifiedAuthUser }
   | { ok: false; status: 401 | 503; error: "unauthorized" | "auth_unconfigured"; message: string }
 > {
-  const supabaseUrl = process.env["SUPABASE_URL"]
+  const supabaseUrl = (process.env["SUPABASE_URL"] ?? process.env["VITE_SUPABASE_URL"])
     ?.trim()
     .replace(/\/+$/, "")
     .replace(/\/rest\/v1$/i, "")
     .replace(/\/+$/, "");
-  const supabaseKey =
-    process.env["SUPABASE_SERVICE_ROLE_KEY"]?.trim() ||
-    process.env["SUPABASE_PUBLISHABLE_KEY"]?.trim();
 
-  if (!supabaseUrl || !supabaseKey) {
+  const candidateKeys = Array.from(
+    new Set(
+      [
+        process.env["SUPABASE_PUBLISHABLE_KEY"]?.trim(),
+        process.env["VITE_SUPABASE_PUBLISHABLE_KEY"]?.trim(),
+        process.env["SUPABASE_SERVICE_ROLE_KEY"]?.trim(),
+      ].filter((v): v is string => Boolean(v)),
+    ),
+  );
+
+  if (!supabaseUrl || candidateKeys.length === 0) {
     return {
       ok: false,
       status: 503,
       error: "auth_unconfigured",
-      message: "Server authentication is not configured (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY/SUPABASE_PUBLISHABLE_KEY are required).",
+      message: "Server authentication is not configured (SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY/SUPABASE_SERVICE_ROLE_KEY are required).",
     };
   }
 
-  try {
-    const isNewKey = supabaseKey.startsWith("sb_publishable_") || supabaseKey.startsWith("sb_secret_");
-    const supabase = createClient(supabaseUrl, supabaseKey, {
-      global: {
-        fetch: (input, init) => {
-          const headers = new Headers(
-            typeof Request !== "undefined" && input instanceof Request ? input.headers : undefined,
-          );
-          if (init?.headers) {
-            new Headers(init.headers).forEach((v, k) => headers.set(k, v));
-          }
-          if (isNewKey && headers.get("Authorization") === `Bearer ${supabaseKey}`) {
-            headers.delete("Authorization");
-          }
-          headers.set("apikey", supabaseKey);
-          return fetch(input, { ...init, headers });
+  let sawServerKeyError = false;
+
+  for (const supabaseKey of candidateKeys) {
+    try {
+      const isNewKey = supabaseKey.startsWith("sb_publishable_") || supabaseKey.startsWith("sb_secret_");
+      const supabase = createClient(supabaseUrl, supabaseKey, {
+        global: {
+          fetch: (input, init) => {
+            const headers = new Headers(
+              typeof Request !== "undefined" && input instanceof Request ? input.headers : undefined,
+            );
+            if (init?.headers) {
+              new Headers(init.headers).forEach((v, k) => headers.set(k, v));
+            }
+            if (isNewKey && headers.get("Authorization") === `Bearer ${supabaseKey}`) {
+              headers.delete("Authorization");
+            }
+            headers.set("apikey", supabaseKey);
+            return fetch(input, { ...init, headers });
+          },
         },
-      },
-      auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
-    });
-    const { data, error } = await supabase.auth.getUser(token);
-    if (error || !data?.user?.id) {
+        auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
+      });
+
+      const { data, error } = await supabase.auth.getUser(token);
+      if (!error && data?.user?.id) {
+        const u = data.user;
+        return {
+          ok: true,
+          user: {
+            id: u.id,
+            email: u.email ?? null,
+            emailConfirmed: Boolean(u.email_confirmed_at || u.confirmed_at),
+            appMetadata: (u.app_metadata && typeof u.app_metadata === "object"
+              ? u.app_metadata
+              : {}) as Record<string, unknown>,
+          },
+        };
+      }
+
+      const errMsg = error?.message ?? "";
+      const isApiKeyRejection =
+        /invalid api key|forbidden use of secret api key|no api key found/i.test(errMsg);
+      if (isApiKeyRejection) {
+        sawServerKeyError = true;
+        continue;
+      }
+
       return {
         ok: false,
         status: 401,
         error: "unauthorized",
         message: "Invalid or expired session token.",
       };
+    } catch {
+      sawServerKeyError = true;
     }
-    const u = data.user;
-    return {
-      ok: true,
-      user: {
-        id: u.id,
-        email: u.email ?? null,
-        emailConfirmed: Boolean(u.email_confirmed_at || u.confirmed_at),
-        appMetadata: (u.app_metadata && typeof u.app_metadata === "object"
-          ? u.app_metadata
-          : {}) as Record<string, unknown>,
-      },
-    };
-  } catch {
+  }
+
+  if (sawServerKeyError) {
     return {
       ok: false,
-      status: 401,
-      error: "unauthorized",
-      message: "Authentication verification failed.",
+      status: 503,
+      error: "auth_unconfigured",
+      message: "Server Supabase API key was rejected while verifying the session. Check SUPABASE_PUBLISHABLE_KEY and SUPABASE_SERVICE_ROLE_KEY.",
     };
   }
+
+  return {
+    ok: false,
+    status: 401,
+    error: "unauthorized",
+    message: "Authentication verification failed.",
+  };
 }
 
 async function checkSupabaseAdminTable(userId: string): Promise<boolean> {
@@ -517,6 +559,72 @@ function parseCsvList(raw: string | undefined): Set<string> {
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean),
   );
+}
+
+async function countSupabaseAdminRows(): Promise<number | null> {
+  if (!process.env["SUPABASE_URL"]?.trim() || !process.env["SUPABASE_SERVICE_ROLE_KEY"]?.trim()) {
+    return null;
+  }
+  try {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { count, error } = await supabaseAdmin
+      .from("app_admins")
+      .select("user_id", { count: "exact", head: true });
+    if (error) return null;
+    return typeof count === "number" ? count : null;
+  } catch {
+    return null;
+  }
+}
+
+async function insertSupabaseAdminRow(userId: string, note: string): Promise<boolean> {
+  if (!process.env["SUPABASE_URL"]?.trim() || !process.env["SUPABASE_SERVICE_ROLE_KEY"]?.trim()) {
+    return false;
+  }
+  try {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { error } = await supabaseAdmin.from("app_admins").insert({
+      user_id: userId,
+      role: "admin",
+      granted_by: userId,
+      note: note.slice(0, 200),
+    });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+function getBootstrapSecret(override?: string): string {
+  return (override ?? process.env["AI_ADMIN_BOOTSTRAP_SECRET"] ?? "").trim();
+}
+
+function hasConfiguredEnvAdminAllowlist(): boolean {
+  return (
+    parseCsvList(process.env["AI_ADMIN_USER_IDS"]).size > 0 ||
+    parseCsvList(process.env["AI_ADMIN_EMAILS"] || process.env["ADMIN_EMAILS"]).size > 0
+  );
+}
+
+function safeSecretMatch(provided: string, expected: string): boolean {
+  const a = createHash("sha256").update(provided, "utf8").digest();
+  const b = createHash("sha256").update(expected, "utf8").digest();
+  return timingSafeEqual(a, b);
+}
+
+export async function getOwnerBootstrapAvailability(
+  deps?: AiSettingsServerDeps,
+): Promise<boolean> {
+  const secret = getBootstrapSecret(deps?.bootstrapSecret);
+  if (secret.length < MIN_ENCRYPTION_SECRET_LEN) {
+    return false;
+  }
+  if (hasConfiguredEnvAdminAllowlist()) {
+    return false;
+  }
+  const countRows = deps?.countAdminRows ?? countSupabaseAdminRows;
+  const count = await countRows();
+  return count === 0;
 }
 
 export async function isVerifiedAdminUser(
@@ -554,12 +662,21 @@ export type AdminAuthResult =
       status: 401 | 403 | 503;
       error: "unauthorized" | "forbidden" | "auth_unconfigured";
       message: string;
+      bootstrapAvailable?: boolean;
     };
 
-export async function requireAiAdmin(
+async function authenticateBearerRequest(
   request: Request,
   deps?: AiSettingsServerDeps,
-): Promise<AdminAuthResult> {
+): Promise<
+  | { ok: true; user: VerifiedAuthUser }
+  | {
+      ok: false;
+      status: 401 | 503;
+      error: "unauthorized" | "auth_unconfigured";
+      message: string;
+    }
+> {
   const authHeader = request.headers.get("authorization")?.trim() ?? "";
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
     return {
@@ -579,20 +696,96 @@ export async function requireAiAdmin(
     };
   }
 
-  const verified = deps?.verifyUser
+  return deps?.verifyUser
     ? await deps.verifyUser(token)
     : await verifySupabaseBearerUser(token);
+}
+
+export async function requireAiAdmin(
+  request: Request,
+  deps?: AiSettingsServerDeps,
+): Promise<AdminAuthResult> {
+  const verified = await authenticateBearerRequest(request, deps);
   if (!verified.ok) {
     return verified;
   }
 
   const isAdmin = await isVerifiedAdminUser(verified.user, deps);
   if (!isAdmin) {
+    const bootstrapAvailable = await getOwnerBootstrapAvailability(deps);
     return {
       ok: false,
       status: 403,
       error: "forbidden",
       message: "Administrator privileges are required to manage AI provider settings.",
+      bootstrapAvailable,
+    };
+  }
+
+  return { ok: true, user: verified.user };
+}
+
+export async function bootstrapOwnerAdminAccount(
+  request: Request,
+  submittedSecret: string,
+  deps?: AiSettingsServerDeps,
+): Promise<AdminAuthResult> {
+  const verified = await authenticateBearerRequest(request, deps);
+  if (!verified.ok) {
+    return verified;
+  }
+
+  if (!verified.user.emailConfirmed) {
+    return {
+      ok: false,
+      status: 403,
+      error: "forbidden",
+      message: "A verified email address is required to claim owner administrator access.",
+      bootstrapAvailable: false,
+    };
+  }
+
+  const expectedSecret = getBootstrapSecret(deps?.bootstrapSecret);
+  if (expectedSecret.length < MIN_ENCRYPTION_SECRET_LEN) {
+    return {
+      ok: false,
+      status: 403,
+      error: "forbidden",
+      message: "Owner bootstrap is not enabled on the server.",
+      bootstrapAvailable: false,
+    };
+  }
+
+  const available = await getOwnerBootstrapAvailability(deps);
+  if (!available) {
+    return {
+      ok: false,
+      status: 403,
+      error: "forbidden",
+      message: "Owner bootstrap is locked because an administrator is already configured.",
+      bootstrapAvailable: false,
+    };
+  }
+
+  const candidate = submittedSecret.trim();
+  if (!candidate || !safeSecretMatch(candidate, expectedSecret)) {
+    return {
+      ok: false,
+      status: 403,
+      error: "forbidden",
+      message: "Invalid owner bootstrap secret.",
+      bootstrapAvailable: true,
+    };
+  }
+
+  const insertRow = deps?.insertAdminRow ?? insertSupabaseAdminRow;
+  const inserted = await insertRow(verified.user.id, "Owner bootstrap claim");
+  if (!inserted) {
+    return {
+      ok: false,
+      status: 503,
+      error: "auth_unconfigured",
+      message: "Could not persist administrator record. Verify SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and migration 0008_ai_provider_settings.sql.",
     };
   }
 

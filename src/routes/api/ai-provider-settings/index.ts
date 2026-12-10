@@ -25,7 +25,17 @@ export async function handleAiProviderSettingsGet(
 ): Promise<Response> {
   const auth = await requireAiAdmin(request, deps);
   if (!auth.ok) {
-    return jsonNoStore({ ok: false, error: auth.error, message: auth.message }, auth.status);
+    return jsonNoStore(
+      {
+        ok: false,
+        error: auth.error,
+        message: auth.message,
+        ...(auth.error === "forbidden"
+          ? { bootstrapAvailable: Boolean(auth.bootstrapAvailable) }
+          : {}),
+      },
+      auth.status,
+    );
   }
   try {
     const settings = await getAdminAiProviderSettingsView(deps);

@@ -3,11 +3,12 @@
 // - Never stores API keys in browser storage, cookies, or logs
 // - Live model selection strictly from Google Gemini models accessible to the configured key
 // - Separate, honest live connection, generation model, and transcription model diagnostics
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
   CheckCircle2,
+  Copy,
   Eye,
   EyeOff,
   KeyRound,
@@ -109,12 +110,16 @@ export function AiProviderSettingsCard() {
 
   const [loading, setLoading] = useState(false);
   const [accessState, setAccessState] = useState<
-    "idle" | "ready" | "unauthenticated" | "forbidden" | "unavailable"
+    "idle" | "ready" | "unauthenticated" | "session_error" | "forbidden" | "unavailable"
   >("idle");
   const [accessMessage, setAccessMessage] = useState("");
+  const [bootstrapAvailable, setBootstrapAvailable] = useState(false);
+  const [bootstrapSecret, setBootstrapSecret] = useState("");
+  const [bootstrapping, setBootstrapping] = useState(false);
+  const [bootstrapError, setBootstrapError] = useState("");
   const [settings, setSettings] = useState<AiProviderSettingsView | null>(null);
 
-  // Ephemeral in-memory form state only (never written to localStorage/sessionStorage/cookies)
+  // Ephemeral in-memory form state only (never written to browser storage or cookies)
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [generationModel, setGenerationModel] = useState(DEFAULT_GENERATION_MODEL);
@@ -141,6 +146,7 @@ export function AiProviderSettingsCard() {
     if (!auth.ready) return;
     if (!auth.user) {
       setAccessState("unauthenticated");
+      setBootstrapAvailable(false);
       setSettings(null);
       return;
     }
@@ -149,7 +155,9 @@ export function AiProviderSettingsCard() {
     try {
       const token = await getBearerToken();
       if (!token) {
-        setAccessState("unauthenticated");
+        setAccessState("session_error");
+        setAccessMessage(t("სესიის ტოკენი ვერ მოიძებნა. სცადეთ განახლება ან ხელახლა შესვლა."));
+        setBootstrapAvailable(false);
         setSettings(null);
         return;
       }
@@ -162,41 +170,109 @@ export function AiProviderSettingsCard() {
         ok?: boolean;
         error?: string;
         message?: string;
+        bootstrapAvailable?: boolean;
         settings?: AiProviderSettingsView;
       };
 
       if (res.status === 401) {
-        setAccessState("unauthenticated");
+        setAccessState("session_error");
         setAccessMessage(data.message ?? "");
+        setBootstrapAvailable(false);
         return;
       }
       if (res.status === 403) {
         setAccessState("forbidden");
         setAccessMessage(data.message ?? "");
+        setBootstrapAvailable(Boolean(data.bootstrapAvailable));
         return;
       }
       if (!res.ok || !data.settings) {
         setAccessState("unavailable");
         setAccessMessage(data.message ?? "");
+        setBootstrapAvailable(false);
         return;
       }
 
       setAccessState("ready");
       setAccessMessage("");
+      setBootstrapAvailable(false);
+      setBootstrapError("");
+      setBootstrapSecret("");
       setSettings(data.settings);
       setGenerationModel(data.settings.generationModel);
       setTranscriptionModel(data.settings.transcriptionModel);
     } catch {
       setAccessState("unavailable");
       setAccessMessage("");
+      setBootstrapAvailable(false);
     } finally {
       setLoading(false);
     }
-  }, [auth.ready, auth.user, getBearerToken]);
+  }, [auth.ready, auth.user, getBearerToken, t]);
 
   useEffect(() => {
     void loadSettings();
   }, [loadSettings]);
+
+  const handleCopyUserId = async () => {
+    if (!auth.user?.id) return;
+    try {
+      await navigator.clipboard.writeText(auth.user.id);
+      toast.success(t("მომხმარებლის ID დაკოპირდა."));
+    } catch {
+      toast.error(t("კოპირება ვერ მოხერხდა."));
+    }
+  };
+
+  const handleClaimOwnerAdmin = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = bootstrapSecret.trim();
+    if (trimmed.length < 16) {
+      setBootstrapError(t("აქტივაციის საიდუმლო კოდი უნდა შეიცავდეს მინიმუმ 16 სიმბოლოს."));
+      return;
+    }
+    setBootstrapping(true);
+    setBootstrapError("");
+    try {
+      const token = await getBearerToken();
+      if (!token) {
+        setBootstrapError(t("სესიის ტოკენი ვერ მოიძებნა. სცადეთ განახლება ან ხელახლა შესვლა."));
+        return;
+      }
+      const res = await fetch("/api/ai-provider-settings/bootstrap-admin", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ secret: trimmed }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        message?: string;
+        bootstrapAvailable?: boolean;
+      };
+      if (!res.ok || !data.ok) {
+        if (typeof data.bootstrapAvailable === "boolean") {
+          setBootstrapAvailable(data.bootstrapAvailable);
+        }
+        const msg = data.message || t("ადმინისტრატორის გააქტიურება ვერ მოხერხდა.");
+        setBootstrapError(msg);
+        toast.error(msg);
+        return;
+      }
+      setBootstrapSecret("");
+      setBootstrapAvailable(false);
+      toast.success(t("ადმინისტრატორის უფლება მინიჭებულია."));
+      await loadSettings();
+    } catch {
+      const msg = t("ადმინისტრატორის გააქტიურება ვერ მოხერხდა.");
+      setBootstrapError(msg);
+      toast.error(msg);
+    } finally {
+      setBootstrapping(false);
+    }
+  };
 
   const fetchAccessibleModels = async () => {
     setModelsBusy(true);
@@ -434,24 +510,140 @@ export function AiProviderSettingsCard() {
             </Link>
           </Button>
         </div>
-      ) : accessState === "forbidden" ? (
-        <div className="mt-5 flex items-start gap-3 rounded-2xl border border-destructive/30 bg-destructive/10 p-4">
-          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-destructive" />
-          <div className="min-w-0">
-            <p className="font-medium text-foreground">{t("წვდომა აკრძალულია")}</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {t("ეს სექცია ხელმისაწვდომია მხოლოდ სერვერზე დადასტურებული ადმინისტრატორებისთვის.")}
+      ) : accessState === "session_error" ? (
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-warning/35 bg-warning/10 p-4">
+          <div className="min-w-0 space-y-1">
+            <p className="font-medium text-foreground">{t("სესიის სერვერული შემოწმება ვერ მოხერხდა")}</p>
+            <p className="text-sm text-muted-foreground">
+              {accessMessage || t("სესიის ტოკენი ვერ მოიძებნა. სცადეთ განახლება ან ხელახლა შესვლა.")}
             </p>
           </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void loadSettings()}
+              className="min-h-11 rounded-xl"
+            >
+              <RefreshCw className="h-4 w-4" />
+              <span>{t("ხელახლა შემოწმება")}</span>
+            </Button>
+            <Button asChild className="min-h-11 rounded-xl bg-gold text-primary-foreground">
+              <Link to="/auth" search={{ redirect: "/settings" }}>
+                {t("ხელახლა შესვლა")}
+              </Link>
+            </Button>
+          </div>
+        </div>
+      ) : accessState === "forbidden" ? (
+        <div className="mt-5 space-y-4 rounded-2xl border border-destructive/30 bg-destructive/10 p-4">
+          <div className="flex items-start gap-3">
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-destructive" />
+            <div className="min-w-0 space-y-1">
+              <p className="font-medium text-foreground">{t("წვდომა აკრძალულია")}</p>
+              <p className="text-sm text-muted-foreground">
+                {t("ეს სექცია ხელმისაწვდომია მხოლოდ სერვერზე დადასტურებული ადმინისტრატორებისთვის.")}
+              </p>
+            </div>
+          </div>
+
+          {auth.user && (
+            <div className="rounded-xl border border-border/70 bg-background/80 p-3 text-xs space-y-1.5">
+              {auth.user.email && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-muted-foreground">{t("შესული ანგარიში:")}</span>
+                  <span dir="ltr" className="font-medium text-foreground">
+                    {auth.user.email}
+                  </span>
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-muted-foreground">{t("მომხმარებლის ID:")}</span>
+                <code dir="ltr" className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                  {auth.user.id}
+                </code>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void handleCopyUserId()}
+                  className="h-7 px-2 text-xs"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>{t("კოპირება")}</span>
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {bootstrapAvailable ? (
+            <form onSubmit={(e) => void handleClaimOwnerAdmin(e)} className="space-y-3 rounded-xl border border-border bg-background/90 p-3.5">
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-foreground">
+                  {t("პროექტის მფლობელის ერთჯერადი აქტივაცია")}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {t("ადმინისტრატორი ჯერ დაყენებული არ არის. შეიყვანეთ სერვერზე კონფიგურირებული AI_ADMIN_BOOTSTRAP_SECRET კოდი მიმდინარე ანგარიშის გასააქტიურებლად.")}
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="owner-bootstrap-secret" className="text-xs">
+                  {t("აქტივაციის საიდუმლო კოდი")}
+                </Label>
+                <div className="flex flex-wrap gap-2">
+                  <Input
+                    id="owner-bootstrap-secret"
+                    dir="ltr"
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={bootstrapSecret}
+                    onChange={(e) => setBootstrapSecret(e.target.value)}
+                    placeholder="AI_ADMIN_BOOTSTRAP_SECRET"
+                    className="min-h-10 flex-1 font-mono text-sm"
+                  />
+                  <Button
+                    type="submit"
+                    disabled={bootstrapping}
+                    className="min-h-10 rounded-xl bg-gold text-primary-foreground"
+                  >
+                    {bootstrapping ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+                    <span>{t("ადმინისტრატორის გააქტიურება")}</span>
+                  </Button>
+                </div>
+                {bootstrapError && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {bootstrapError}
+                  </p>
+                )}
+              </div>
+            </form>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {t("მფლობელის გასააქტიურებლად სერვერზე დაამატეთ AI_ADMIN_EMAILS, AI_ADMIN_USER_IDS ან ჩანაწერი Supabase-ის public.app_admins ცხრილში.")}
+            </p>
+          )}
         </div>
       ) : accessState === "unavailable" ? (
         <div className="mt-5 flex items-start gap-3 rounded-2xl border border-warning/35 bg-warning/10 p-4">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
-          <div className="min-w-0">
-            <p className="font-medium text-foreground">{t("სერვერული კონფიგურაცია მიუწვდომელია")}</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {accessMessage || t("შეამოწმეთ სერვერული ავთენტიფიკაციისა და დაშიფრული საცავის გარემოს ცვლადები.")}
-            </p>
+          <div className="min-w-0 space-y-2">
+            <div>
+              <p className="font-medium text-foreground">{t("სერვერული კონფიგურაცია მიუწვდომელია")}</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {accessMessage || t("შეამოწმეთ სერვერული ავთენტიფიკაციისა და დაშიფრული საცავის გარემოს ცვლადები.")}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void loadSettings()}
+              className="rounded-xl"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>{t("ხელახლა შემოწმება")}</span>
+            </Button>
           </div>
         </div>
       ) : settings ? (

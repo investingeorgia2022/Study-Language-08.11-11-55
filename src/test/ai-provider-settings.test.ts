@@ -27,6 +27,7 @@ import {
   transcribeAudioAi,
   type GeminiClientLike,
 } from "@/lib/ai.server";
+import { handleAiProviderBootstrapAdminPost } from "@/routes/api/ai-provider-settings/bootstrap-admin";
 import { handleAiProviderModelsPost } from "@/routes/api/ai-provider-settings/models";
 import {
   handleAiProviderSettingsDelete,
@@ -688,5 +689,130 @@ describe("AI Provider Settings Security, Storage, Diagnostics & Integration", ()
     expect(sql).toContain("GRANT ALL ON public.ai_provider_settings TO service_role");
     expect(sql).toContain("ALTER TABLE public.app_admins ENABLE ROW LEVEL SECURITY");
     expect(sql).toContain("GRANT SELECT ON public.app_admins TO authenticated");
+  });
+
+  it("supports secure one-time owner admin bootstrap when no admins exist and permanently locks afterwards", async () => {
+    const { adapter } = createInMemoryEncryptedStore();
+    const bootstrapSecret = "owner-bootstrap-secret-32-characters!";
+    const adminTable = new Set<string>();
+
+    const deps: AiSettingsServerDeps = {
+      store: adapter,
+      encryptionSecret: TEST_ENC_SECRET,
+      bootstrapSecret,
+      verifyUser: makeVerifier("non_admin"),
+      checkAdminTable: async (userId) => adminTable.has(userId),
+      countAdminRows: async () => adminTable.size,
+      insertAdminRow: async (userId) => {
+        adminTable.add(userId);
+        return true;
+      },
+    };
+
+    const prevAdminEmails = process.env["AI_ADMIN_EMAILS"];
+    const prevAdminIds = process.env["AI_ADMIN_USER_IDS"];
+    delete process.env["AI_ADMIN_EMAILS"];
+    delete process.env["AI_ADMIN_USER_IDS"];
+
+    try {
+      // 1) Non-admin sees 403 with bootstrapAvailable=true while app_admins is empty
+      const forbiddenBefore = await handleAiProviderSettingsGet(
+        new Request("http://localhost:3000/api/ai-provider-settings", {
+          headers: { Authorization: `Bearer ${USER_TOKEN}` },
+        }),
+        deps,
+      );
+      expect(forbiddenBefore.status).toBe(403);
+      const beforeJson = (await forbiddenBefore.json()) as {
+        error?: string;
+        bootstrapAvailable?: boolean;
+      };
+      expect(beforeJson.error).toBe("forbidden");
+      expect(beforeJson.bootstrapAvailable).toBe(true);
+
+      // 2) Short or wrong secret is rejected (400 / 403)
+      const shortRes = await handleAiProviderBootstrapAdminPost(
+        new Request("http://localhost:3000/api/ai-provider-settings/bootstrap-admin", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${USER_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ secret: "too-short" }),
+        }),
+        deps,
+      );
+      expect(shortRes.status).toBe(400);
+
+      const wrongRes = await handleAiProviderBootstrapAdminPost(
+        new Request("http://localhost:3000/api/ai-provider-settings/bootstrap-admin", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${USER_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ secret: "wrong-bootstrap-secret-32-chars!!" }),
+        }),
+        deps,
+      );
+      expect(wrongRes.status).toBe(403);
+      expect(adminTable.size).toBe(0);
+
+      // 3) Unconfirmed email is rejected even with valid secret
+      const unconfirmedRes = await handleAiProviderBootstrapAdminPost(
+        new Request("http://localhost:3000/api/ai-provider-settings/bootstrap-admin", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${USER_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ secret: bootstrapSecret }),
+        }),
+        {
+          ...deps,
+          verifyUser: async () => ({
+            ok: true,
+            user: {
+              id: "user-2",
+              email: "unconfirmed@linguavision.app",
+              emailConfirmed: false,
+              appMetadata: {},
+            },
+          }),
+        },
+      );
+      expect(unconfirmedRes.status).toBe(403);
+      expect(adminTable.size).toBe(0);
+
+      // 4) Valid confirmed user + exact secret claims owner admin once
+      const claimRes = await handleAiProviderBootstrapAdminPost(
+        new Request("http://localhost:3000/api/ai-provider-settings/bootstrap-admin", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${USER_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ secret: bootstrapSecret }),
+        }),
+        deps,
+      );
+      expect(claimRes.status).toBe(200);
+      expect(adminTable.has("user-2")).toBe(true);
+
+      // 5) Claimed user can now read AI provider settings
+      const afterGet = await handleAiProviderSettingsGet(
+        new Request("http://localhost:3000/api/ai-provider-settings", {
+          headers: { Authorization: `Bearer ${USER_TOKEN}` },
+        }),
+        deps,
+      );
+      expect(afterGet.status).toBe(200);
+
+      // 6) Bootstrap permanently locks once an admin row exists
+      const secondClaim = await handleAiProviderBootstrapAdminPost(
+        new Request("http://localhost:3000/api/ai-provider-settings/bootstrap-admin", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${USER_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ secret: bootstrapSecret }),
+        }),
+        deps,
+      );
+      expect(secondClaim.status).toBe(403);
+      const secondJson = (await secondClaim.json()) as { bootstrapAvailable?: boolean };
+      expect(secondJson.bootstrapAvailable).toBe(false);
+    } finally {
+      if (prevAdminEmails === undefined) delete process.env["AI_ADMIN_EMAILS"];
+      else process.env["AI_ADMIN_EMAILS"] = prevAdminEmails;
+      if (prevAdminIds === undefined) delete process.env["AI_ADMIN_USER_IDS"];
+      else process.env["AI_ADMIN_USER_IDS"] = prevAdminIds;
+    }
   });
 });

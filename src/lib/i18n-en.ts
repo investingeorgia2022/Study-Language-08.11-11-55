@@ -1944,5 +1944,25 @@ export const EN: Record<string, string> = {
   "გაკვეთილები": "Lessons",
   "ბრაუზერის გასაღები არასწორია: VITE_SUPABASE_PUBLISHABLE_KEY-ში ჩაწერილია საიდუმლო გასაღები საჯარო publishable/anon გასაღების ნაცვლად.":
     "Browser API key misconfigured: VITE_SUPABASE_PUBLISHABLE_KEY contains a secret key instead of the public publishable/anon key.",
+  "სესიის ტოკენი ვერ მოიძებნა. სცადეთ განახლება ან ხელახლა შესვლა.":
+    "Session token could not be found. Try refreshing or signing in again.",
+  "მომხმარებლის ID დაკოპირდა.": "User ID copied.",
+  "კოპირება ვერ მოხერხდა.": "Failed to copy.",
+  "აქტივაციის საიდუმლო კოდი უნდა შეიცავდეს მინიმუმ 16 სიმბოლოს.":
+    "The activation secret code must be at least 16 characters.",
+  "ადმინისტრატორის გააქტიურება ვერ მოხერხდა.": "Could not activate administrator access.",
+  "ადმინისტრატორის უფლება მინიჭებულია.": "Administrator access granted.",
+  "სესიის სერვერული შემოწმება ვერ მოხერხდა": "Server session verification failed",
+  "ხელახლა შემოწმება": "Retry check",
+  "ხელახლა შესვლა": "Sign in again",
+  "შესული ანგარიში:": "Signed-in account:",
+  "მომხმარებლის ID:": "User ID:",
+  "პროექტის მფლობელის ერთჯერადი აქტივაცია": "One-time project owner activation",
+  "ადმინისტრატორი ჯერ დაყენებული არ არის. შეიყვანეთ სერვერზე კონფიგურირებული AI_ADMIN_BOOTSTRAP_SECRET კოდი მიმდინარე ანგარიშის გასააქტიურებლად.":
+    "No administrator is configured yet. Enter the AI_ADMIN_BOOTSTRAP_SECRET configured on the server to activate the current account.",
+  "აქტივაციის საიდუმლო კოდი": "Activation secret code",
+  "ადმინისტრატორის გააქტიურება": "Activate administrator access",
+  "მფლობელის გასააქტიურებლად სერვერზე დაამატეთ AI_ADMIN_EMAILS, AI_ADMIN_USER_IDS ან ჩანაწერი Supabase-ის public.app_admins ცხრილში.":
+    "To activate the owner account, configure AI_ADMIN_EMAILS, AI_ADMIN_USER_IDS on the server, or add a row in Supabase public.app_admins.",
 };
 
