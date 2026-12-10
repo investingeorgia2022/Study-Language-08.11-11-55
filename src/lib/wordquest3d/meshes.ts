@@ -384,12 +384,12 @@ export function createLexiFox3D(
   // Sculpted Flared Adventure Tunic Coat via LatheGeometry (organic waist taper & hem flare!)
   const tunicProfile = [
     new THREE.Vector2(0.01, -0.08),
-    new THREE.Vector2(0.31, -0.07),
-    new THREE.Vector2(0.28, 0.06),
-    new THREE.Vector2(0.22, 0.19),
-    new THREE.Vector2(0.26, 0.42),
-    new THREE.Vector2(0.23, 0.56),
-    new THREE.Vector2(0.01, 0.58),
+    new THREE.Vector2(0.285, -0.07),
+    new THREE.Vector2(0.205, 0.08),
+    new THREE.Vector2(0.19, 0.23),
+    new THREE.Vector2(0.255, 0.48),
+    new THREE.Vector2(0.285, 0.62),
+    new THREE.Vector2(0.01, 0.65),
   ];
   const tunicBody = new THREE.Mesh(reg.trackGeo(new THREE.LatheGeometry(tunicProfile, 48)), tunicMat);
   tunicBody.castShadow = true;
@@ -673,11 +673,11 @@ export function createLexiFox3D(
     const leg = new THREE.Group();
     // Longer, clearly separated upright legs: the silhouette must read as a
     // two-legged fox adventurer, never as a fox running on all fours.
-    leg.position.set(side * 0.175, 0, 0.015);
-    const thigh = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.078, 0.22, 10, 12)), trousersMat);
+    leg.position.set(side * 0.19, 0, 0.075);
+    const thigh = new THREE.Mesh(reg.trackGeo(new THREE.CapsuleGeometry(0.074, 0.24, 12, 14)), trousersMat);
     thigh.position.y = -0.17;
     thigh.castShadow = true;
-    const knee = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.073, 12, 10)), trousersMat);
+    const knee = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.068, 14, 12)), trousersMat);
     knee.position.set(0, -0.29, 0.012);
     const bootCuff = new THREE.Mesh(reg.trackGeo(new THREE.CylinderGeometry(0.092, 0.082, 0.075, 16)), leatherMat);
     bootCuff.position.y = -0.24;
