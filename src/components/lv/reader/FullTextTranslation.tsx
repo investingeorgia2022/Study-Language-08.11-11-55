@@ -36,7 +36,7 @@ export function FullTextTranslation({ text, target, fontSize, aiAllowed }: {
   const cacheKey = `${target}|${text}`;
   const [translated, setTranslated] = useState<string | null>(() => fullCache.get(cacheKey) ?? null);
   const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -44,26 +44,32 @@ export function FullTextTranslation({ text, target, fontSize, aiAllowed }: {
     if (cached) {
       setTranslated(cached);
       setLoading(false);
-      setFailed(false);
+      setErrorCode(null);
       return;
     }
     if (!aiAllowed) {
       setTranslated(null);
       setLoading(false);
-      setFailed(false);
+      setErrorCode(null);
       return;
     }
     let cancelled = false;
     setTranslated(null);
     setLoading(true);
-    setFailed(false);
+    setErrorCode(null);
     (async () => {
+      const chunks = splitChunks(text);
       const parts: string[] = [];
-      for (const chunk of splitChunks(text)) {
+      for (let i = 0; i < chunks.length; i++) {
+        if (i > 0) {
+          await new Promise((resolve) => window.setTimeout(resolve, 350));
+          if (cancelled) return;
+        }
+        const chunk = chunks[i]!;
         const res = await runTranslate({ data: { text: chunk, target } }).catch(() => ({ text: "", error: "unavailable" }));
         if (cancelled) return;
         if (res.error || !res.text) {
-          setFailed(true);
+          setErrorCode(res.error ?? "unavailable");
           setLoading(false);
           return;
         }
@@ -80,6 +86,9 @@ export function FullTextTranslation({ text, target, fontSize, aiAllowed }: {
   }, [cacheKey, text, target, aiAllowed, attempt, runTranslate]);
 
   const paragraphs = translated ? translated.split(/\n{1,}/).map((p) => p.trim()).filter(Boolean) : [];
+  const errorText = errorCode === "rate_limited"
+    ? `${t("თარგმანი მიუწვდომელია.")} ${t("ძალიან ბევრი მოთხოვნა — სცადე ცოტა ხანში.")}`
+    : t("თარგმანი მიუწვდომელია. სცადე ხელახლა.");
 
   return (
     <section aria-label={t("მთლიანი ტექსტის თარგმნა")}>
@@ -95,9 +104,9 @@ export function FullTextTranslation({ text, target, fontSize, aiAllowed }: {
           <Loader2 className="h-4 w-4 animate-spin text-primary" />
           <span>{t("მთლიანი ტექსტი ითარგმნება…")}</span>
         </div>
-      ) : failed ? (
+      ) : errorCode ? (
         <div className="flex flex-wrap items-center gap-3 py-4 text-sm text-muted-foreground">
-          <span>{t("თარგმანი მიუწვდომელია. სცადე ხელახლა.")}</span>
+          <span>{errorText}</span>
           <Button size="sm" variant="outline" className="rounded-full" onClick={() => setAttempt((a) => a + 1)}>
             <RefreshCw className="h-3.5 w-3.5" /> {t("ხელახლა ცდა")}
           </Button>

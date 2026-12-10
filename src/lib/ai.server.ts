@@ -282,14 +282,14 @@ function is503ServiceUnavailable(e: unknown, depth = 0): boolean {
 }
 
 function isFallbackEligibleError(code: AiErrorCode, e: unknown): boolean {
-  if (code === "unconfigured" || code === "rate_limited" || code === "credits" || code === "cancelled") {
+  if (code === "unconfigured" || code === "credits" || code === "cancelled") {
     return false;
   }
-  if (code !== "unavailable" && code !== "timeout") {
+  if (code !== "unavailable" && code !== "timeout" && code !== "rate_limited") {
     return false;
   }
   const status = extractHttpStatus(e);
-  if (status === 401 || status === 402 || status === 403 || status === 429 || status === 499) {
+  if (status === 401 || status === 402 || status === 403 || status === 499) {
     return false;
   }
   return true;

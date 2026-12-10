@@ -164,22 +164,34 @@ function Reader({ text, startAt, onEdit }: { text: string; startAt: number; onEd
   const active = e.words[e.active];
   const paraText = active ? e.paras[active.para]?.tokens.map((k) => k.text).join("") ?? "" : "";
 
-  // Pre-translate the opening of the text as soon as it loads (first ~120 words, by paragraph).
+  // Sliding window: translate only the active reading window sequentially to avoid API burst limits.
   useEffect(() => {
     if (settings.translationMode !== "all" && settings.translationMode !== "current") return;
-    const head = e.words.filter((w) => w.lang);
-    const byPara = new Map<number, typeof head>();
-    for (const w of head) byPara.set(w.para, [...(byPara.get(w.para) ?? []), w]);
-    for (const [pi, ws] of byPara) request(ws.flatMap((w) => w.lang ? [{ text: w.text, src: w.lang }] : []), (src) => targetFor(src, settings.target), paraOf(pi), settings.aiConsent);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [e.words, settings.target, settings.aiConsent, settings.translationMode]);
-
-  // Rolling look-ahead: keep ~60 words ahead of the reader translated.
-  useEffect(() => {
-    if (settings.translationMode !== "all" && settings.translationMode !== "current") return;
-    const win = e.words.slice(Math.max(0, e.active - 2), e.active + 60).filter((w) => w.lang);
-    request(win.flatMap((w) => w.lang ? [{ text: w.text, src: w.lang }] : []), (src) => targetFor(src, settings.target), paraText, settings.aiConsent);
-  }, [e.active, e.words, settings.target, settings.aiConsent, settings.translationMode, paraText]);
+    const startOffset = settings.translationMode === "current" ? 1 : 4;
+    const endOffset = settings.translationMode === "current" ? 6 : 25;
+    const runWindow = () => {
+      const win = e.words
+        .slice(Math.max(0, e.active - startOffset), e.active + endOffset)
+        .filter((w) => w.lang);
+      const byPara = new Map<number, typeof win>();
+      for (const w of win) {
+        const list = byPara.get(w.para) ?? [];
+        list.push(w);
+        byPara.set(w.para, list);
+      }
+      for (const [pi, ws] of byPara) {
+        const ctx = e.paras[pi]?.tokens.map((k) => k.text).join("") ?? "";
+        request(
+          ws.flatMap((w) => (w.lang ? [{ text: w.text, src: w.lang }] : [])),
+          (src) => targetFor(src, settings.target),
+          ctx,
+          settings.aiConsent,
+        );
+      }
+    };
+    const timer = window.setTimeout(runWindow, 80);
+    return () => window.clearTimeout(timer);
+  }, [e.active, e.words, e.paras, settings.target, settings.aiConsent, settings.translationMode]);
 
   // Remember position only with consent.
   useEffect(() => { saveHistory({ text, position: e.active }); }, [text, e.active, settings.historyConsent]);

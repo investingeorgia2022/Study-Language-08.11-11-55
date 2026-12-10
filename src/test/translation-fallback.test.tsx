@@ -440,4 +440,181 @@ describe("Real translation pipeline fallback on primary 503", () => {
 
     expect(res).toEqual({ text: "გამარჯობა, ყველაფერი რიგზეა.", error: null });
   });
+
+  it("automatically falls back to gemini-3.5-flash-lite on primary 429 RESOURCE_EXHAUSTED across all translation modes", async () => {
+    const modelsTried: string[] = [];
+
+    const rateLimitedPrimaryClient: GeminiClientLike = {
+      interactions: {
+        create: (async (params: { model?: string; system_instruction?: string }) => {
+          const model = String(params.model ?? "");
+          modelsTried.push(model);
+          if (model === "gemini-4-hydrogen") {
+            throw new ApiError({ message: "429 RESOURCE_EXHAUSTED", status: 429 });
+          }
+          if (String(params.system_instruction ?? "").includes("Translate the user's text")) {
+            return { output_text: "მთლიანი ტექსტის თარგმანი მზად არის." };
+          }
+          return { output_text: "გრამატიკის ახსნა სარეზერვო მოდელიდან." };
+        }) as unknown as GeminiClientLike["interactions"]["create"],
+      } as GeminiClientLike["interactions"],
+      models: {
+        generateContent: (async (params: { model?: string }) => {
+          const model = String(params.model ?? "");
+          modelsTried.push(model);
+          if (model === "gemini-4-hydrogen") {
+            throw new ApiError({ message: "429 RESOURCE_EXHAUSTED", status: 429 });
+          }
+          return {
+            text: JSON.stringify({
+              items: [
+                {
+                  w: "how",
+                  t: "როგორ",
+                  alternatives: ["როგორ", "რა გზით", "რამდენად"],
+                  accepted: ["როგორ", "რა გზით"],
+                },
+                { w: "okay", t: "კარგი" },
+              ],
+            }),
+          };
+        }) as unknown as GeminiClientLike["models"]["generateContent"],
+      } as GeminiClientLike["models"],
+    };
+
+    setGeminiClientOverrideForTests(() => rateLimitedPrimaryClient);
+
+    // 1) Word translation: tries primary once (no 429 retry storm), then immediately falls back
+    const wordsRes = await translateWordsAi(["how", "okay"], "how is it okay?", "ka", false, {
+      retryBaseDelayMs: 0,
+    });
+    expect(wordsRes.error).toBeNull();
+    expect(wordsRes.items.map((i) => ({ w: i.w, t: i.t }))).toEqual([
+      { w: "how", t: "როგორ" },
+      { w: "okay", t: "კარგი" },
+    ]);
+    expect(modelsTried).toEqual(["gemini-4-hydrogen", "gemini-3.5-flash-lite"]);
+
+    // 2) Full-text translation via runGemini falls back on 429
+    modelsTried.length = 0;
+    const fullRes = await runGemini(
+      [
+        { role: "system", content: "Translate the user's text into Georgian." },
+        { role: "user", content: "How is everything?" },
+      ],
+      false,
+      { retryBaseDelayMs: 0, operation: "translateText" },
+    );
+    expect(fullRes).toEqual({ text: "მთლიანი ტექსტის თარგმანი მზად არის.", error: null });
+    expect(modelsTried).toEqual(["gemini-4-hydrogen", "gemini-3.5-flash-lite"]);
+
+    // 3) AI grammar falls back on 429
+    modelsTried.length = 0;
+    const gRes = await grammarAi("How is everything?", "how", "ka");
+    expect(gRes).toEqual({ text: "გრამატიკის ახსნა სარეზერვო მოდელიდან.", error: null });
+    expect(modelsTried).toEqual(["gemini-4-hydrogen", "gemini-3.5-flash-lite"]);
+  });
+
+  it("paces multi-batch requests sequentially with deduplication and surfaces rate_limited cleanly with retry", async () => {
+    let activeRequests = 0;
+    let maxConcurrentSeen = 0;
+    const seenWordsBatches: string[][] = [];
+    let forceBoth429 = false;
+
+    const handler = async ({ data }: { data: unknown }) => {
+      const d = data as { words: string[]; target: "he" | "ka" | "en"; alternatives?: boolean };
+      activeRequests += 1;
+      maxConcurrentSeen = Math.max(maxConcurrentSeen, activeRequests);
+      seenWordsBatches.push([...d.words]);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      activeRequests -= 1;
+
+      if (forceBoth429) {
+        return { items: [], error: "rate_limited" };
+      }
+      return {
+        items: d.words.map((w) => ({
+          w,
+          t: `ka:${w}`,
+          ...(d.alternatives ? { alternatives: [`ka:${w}`, `alt:${w}`, `opt:${w}`], accepted: [`ka:${w}`] } : {}),
+        })),
+        error: null,
+      };
+    };
+    directTranslateWordsRef.current = handler;
+    mockServerHandlers.set(translateWords, handler);
+
+    // 30 unique words + duplicate case ("Word0" vs "word0") -> 2 batches, strictly sequential
+    const words = Array.from({ length: 30 }, (_, i) => ({ text: `unusualword${i}`, src: "en" as const }));
+    words.push({ text: "Unusualword0", src: "en" });
+
+    await whenReady(words, () => "ka", "sample context", true, 5_000);
+    expect(maxConcurrentSeen).toBe(1);
+    expect(seenWordsBatches.length).toBe(2);
+    expect(seenWordsBatches.flat().length).toBe(30);
+
+    // When both primary & fallback return 429, UI displays rate-limit reason and recovers on retry
+    forceBoth429 = true;
+    await whenReady([{ text: "rareword", src: "en" }], () => "ka", "rareword test", true, 2_000);
+    expect(getResult("rareword", "en", "ka")).toEqual({ status: "unavailable", reason: "rate_limited" });
+
+    const wd = render(
+      <LangProvider initial="ka">
+        <WordDetail word="rareword" lang="en" preferred="ka" context="rareword test" aiAllowed={true} />
+      </LangProvider>,
+    );
+    expect(screen.getByText(/ძალიან ბევრი მოთხოვნა — სცადე ცოტა ხანში/)).toBeTruthy();
+
+    forceBoth429 = false;
+    fireEvent.click(screen.getByRole("button", { name: /ხელახლა/ }));
+    await waitFor(() => expect(screen.getByText("ka:rareword")).toBeTruthy());
+    wd.unmount();
+
+    // FullTextTranslation & TranslationChoices also surface rate_limited cleanly and recover on retry
+    let failFull429 = true;
+    mockServerHandlers.set(translateText, async () =>
+      failFull429
+        ? { text: "", error: "rate_limited" }
+        : { text: "სრული თარგმანი აღდგა.", error: null },
+    );
+    const fullView = render(
+      <LangProvider initial="ka">
+        <FullTextTranslation text="Another sample sentence for full rate limit recovery." target="ka" fontSize={20} aiAllowed={true} />
+      </LangProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/ძალიან ბევრი მოთხოვნა — სცადე ცოტა ხანში/)).toBeTruthy(),
+    );
+    failFull429 = false;
+    fireEvent.click(screen.getByRole("button", { name: /ხელახლა ცდა/ }));
+    await waitFor(() => expect(screen.getByText("სრული თარგმანი აღდგა.")).toBeTruthy());
+    fullView.unmount();
+
+    forceBoth429 = true;
+    const paras = toParagraphs("rarequiz");
+    const quizView = render(
+      <LangProvider initial="ka">
+        <ReaderText
+          paras={paras}
+          active={0}
+          fontSize={22}
+          preferred="ka"
+          translationMode="all"
+          onSelect={() => {}}
+          text="rarequiz"
+          profileId="p1"
+          aiAllowed={true}
+          choiceMode={true}
+        />
+      </LangProvider>,
+    );
+    fireEvent.click(quizView.container.querySelector('[data-word="0"] button') as HTMLButtonElement);
+    await waitFor(() =>
+      expect(screen.getByText(/ძალიან ბევრი მოთხოვნა — სცადე ცოტა ხანში/)).toBeTruthy(),
+    );
+    forceBoth429 = false;
+    fireEvent.click(screen.getByRole("button", { name: /თავიდან ცდა/ }));
+    await waitFor(() => expect(screen.getByText("alt:rarequiz")).toBeTruthy());
+    quizView.unmount();
+  });
 });

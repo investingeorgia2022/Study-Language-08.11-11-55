@@ -18,14 +18,14 @@ export function TranslationChoices({ word, src, target, context, choiceId, aiAll
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [options, setOptions] = useState<string[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [accepted, setAccepted] = useState<string[]>([]);
   const [outcome, setOutcome] = useState<"right" | "wrong" | null>(null);
   const retries = useRef(0);
-  useEffect(() => { setOptions(null); setFailed(false); setOutcome(null); setAccepted([]); retries.current = 0; }, [choiceId]);
+  useEffect(() => { setOptions(null); setErrorCode(null); setOutcome(null); setAccepted([]); retries.current = 0; }, [choiceId]);
   const load = async (retry = false) => {
     if ((!retry && options !== null) || loading) return;
-    setFailed(false);
+    setErrorCode(null);
     setOutcome(null);
     const result = getResult(word, src, target);
     const local = result?.status === "ok" ? translationOptions([result.t, result.ctx ?? ""]) : [];
@@ -36,10 +36,10 @@ export function TranslationChoices({ word, src, target, context, choiceId, aiAll
     try {
       const response = await translate({ data: { words: [word], target, context: context.slice(0, 2000), alternatives: true } });
       const item = response.items[0];
-      if (response.error !== null) setFailed(true);
+      if (response.error !== null) setErrorCode(response.error);
       setOptions(translationOptions([...(item?.alternatives ?? []), item?.t ?? "", ...local]));
       if (item?.t) setAccepted(translationOptions([item.t, item.ctx ?? "", ...(item.accepted ?? [])]));
-    } catch { setFailed(true); }
+    } catch { setErrorCode("unavailable"); }
     finally { setLoading(false); }
   };
   const pickOption = (option: string) => {
@@ -64,6 +64,9 @@ export function TranslationChoices({ word, src, target, context, choiceId, aiAll
       summary: word,
     });
   };
+  const errorText = errorCode === "rate_limited"
+    ? `${t("თარგმანი მიუწვდომელია.")} ${t("ძალიან ბევრი მოთხოვნა — სცადე ცოტა ხანში.")}`
+    : t("თარგმანი მიუწვდომელია. სცადე ხელახლა.");
   return <Popover open={open} onOpenChange={(value) => { setOpen(value); if (value) { onSelect(); void load(); } }}>
     <PopoverTrigger asChild><Button variant="ghost" className="h-auto max-w-full whitespace-normal p-0 font-[inherit] text-[length:inherit] leading-[inherit] hover:bg-transparent" aria-label={`${t("თარგმანის არჩევა")}: ${word}`}>{children}</Button></PopoverTrigger>
     <PopoverContent side="top" collisionPadding={12} className="w-72 max-w-[calc(100vw-24px)] rounded-2xl p-3.5 shadow-glow">
@@ -72,8 +75,8 @@ export function TranslationChoices({ word, src, target, context, choiceId, aiAll
       {outcome === "wrong" && <p role="alert" className="mt-3 text-sm text-destructive">{t("ეს თარგმანი წინადადებას არ შეესაბამება. სცადე კიდევ.")}</p>}
       {outcome === "right" && <div role="status" className="relative mt-3 overflow-hidden rounded-xl border border-verified/25 bg-verified/15 p-3 text-sm font-semibold text-verified"><span aria-hidden className="fireworks">{Array.from({ length: 12 }, (_, i) => <i key={i} className="firework-spark" />)}</span>{t("სწორია! მშვენიერი არჩევანია!")}<Button size="sm" variant="ghost" className="mt-2 w-full" onClick={() => setOpen(false)}>{t("გაგრძელება")}</Button></div>}
       {loading && <p role="status" className="mt-2.5 flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-4 animate-spin text-primary" />{t("ვთარგმნი…")}</p>}
-      {!loading && (options?.length ?? 0) < 3 && <p className="mt-2 text-xs text-muted-foreground">{failed ? t("თარგმანი მიუწვდომელია. სცადე ხელახლა.") : t("სხვა სანდო ვარიანტები ვერ მოიძებნა.")}</p>}
-      {failed && !loading && <Button variant="ghost" size="sm" className="mt-2 w-full" onClick={() => void load(true)}>{t("თავიდან ცდა")}</Button>}
+      {!loading && (options?.length ?? 0) < 3 && <p className="mt-2 text-xs text-muted-foreground">{errorCode ? errorText : t("სხვა სანდო ვარიანტები ვერ მოიძებნა.")}</p>}
+      {errorCode && !loading && <Button variant="ghost" size="sm" className="mt-2 w-full" onClick={() => void load(true)}>{t("თავიდან ცდა")}</Button>}
     </PopoverContent>
   </Popover>;
 }

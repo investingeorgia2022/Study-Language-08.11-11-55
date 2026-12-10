@@ -127,8 +127,13 @@ function ScreenPage() {
     setBusy("tr");
     const r = await translate({ data: { text: result.paragraphs.map((p) => p.text).join("\n\n").slice(0, 8000), target: translateTarget } }).catch(() => ({ text: "", error: "unavailable" }));
     setBusy(null);
-    if (r.error || !r.text) toast.error(t("თარგმანი მიუწვდომელია. სცადე ხელახლა."));
-    else setTranslation(r.text);
+    if (r.error || !r.text) {
+      toast.error(
+        r.error === "rate_limited"
+          ? `${t("თარგმანი მიუწვდომელია.")} ${t("ძალიან ბევრი მოთხოვნა — სცადე ცოტა ხანში.")}`
+          : t("თარგმანი მიუწვდომელია. სცადე ხელახლა."),
+      );
+    } else setTranslation(r.text);
   };
 
   return (

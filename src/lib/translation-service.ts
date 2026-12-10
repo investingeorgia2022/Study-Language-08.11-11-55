@@ -11,6 +11,9 @@ export type Result =
   | { status: "unavailable"; reason: "no-ai" | "not-found" | "error" | "rate_limited" | "credits" };
 
 const TRANSIENT_ERROR_COOLDOWN_MS = 8_000;
+const RATE_LIMIT_COOLDOWN_MS = 20_000;
+const BATCH_PAUSE_MS = 300;
+const RATE_LIMIT_QUEUE_PAUSE_MS = 5_000;
 const cache = new Map<string, Result>();
 const transientErrorAt = new Map<string, number>();
 const subs = new Set<() => void>();
@@ -28,15 +31,35 @@ export function useTranslationVersion() {
 type Job = { words: string[]; src: Lang; target: Lang; context: string };
 const queue: Job[] = [];
 let running = 0;
-const MAX_CONCURRENT = 2;
+const MAX_CONCURRENT = 1;
+let nextBatchAt = 0;
+let pumpTimer: ReturnType<typeof setTimeout> | undefined;
+
+function schedulePump(delayMs = 0) {
+  if (pumpTimer !== undefined) return;
+  pumpTimer = setTimeout(() => {
+    pumpTimer = undefined;
+    pump();
+  }, Math.max(0, delayMs));
+}
 
 function pump() {
-  while (running < MAX_CONCURRENT && queue.length) {
-    const job = queue.shift();
-    if (!job) return;
-    running++;
-    void run(job).finally(() => { running--; pump(); });
+  if (running >= MAX_CONCURRENT || !queue.length) return;
+  const waitMs = nextBatchAt - Date.now();
+  if (waitMs > 0) {
+    schedulePump(waitMs);
+    return;
   }
+  const job = queue.shift();
+  if (!job) return;
+  running++;
+  void run(job).finally(() => {
+    running--;
+    if (queue.length > 0) {
+      nextBatchAt = Math.max(nextBatchAt, Date.now() + BATCH_PAUSE_MS);
+      schedulePump(nextBatchAt - Date.now());
+    }
+  });
 }
 
 function stripEdgePunctuation(s: string): string {
@@ -58,6 +81,9 @@ async function run(job: Job) {
       count: safeWords.length,
       error: res.error,
     });
+    if (res.error === "rate_limited") {
+      nextBatchAt = Math.max(nextBatchAt, Date.now() + RATE_LIMIT_QUEUE_PAUSE_MS);
+    }
   }
 
   const byNorm = new Map<string, (typeof res.items)[number]>();
@@ -98,14 +124,15 @@ function shouldFetchCached(k: string, existing: Result | undefined, aiAllowed: b
   if (existing.reason === "no-ai" && aiAllowed) return true;
   if ((existing.reason === "error" || existing.reason === "rate_limited") && aiAllowed) {
     const failedAt = transientErrorAt.get(k) ?? 0;
-    return now - failedAt >= TRANSIENT_ERROR_COOLDOWN_MS;
+    const cooldownMs = existing.reason === "rate_limited" ? RATE_LIMIT_COOLDOWN_MS : TRANSIENT_ERROR_COOLDOWN_MS;
+    return now - failedAt >= cooldownMs;
   }
   return false;
 }
 
 /** Ensure translations for these words exist or are being fetched. */
 export function request(words: { text: string; src: Lang }[], targetFor: (src: Lang) => Lang, context: string, aiAllowed: boolean) {
-  const groups = new Map<string, { src: Lang; target: Lang; words: string[] }>();
+  const groups = new Map<string, { src: Lang; target: Lang; words: string[]; seenKeys: Set<string> }>();
   const now = Date.now();
   let changed = false;
   for (const { text, src } of words) {
@@ -132,8 +159,11 @@ export function request(words: { text: string; src: Lang }[], targetFor: (src: L
     cache.set(k, { status: "loading" });
     changed = true;
     const gk = `${src}>${target}`;
-    const g = groups.get(gk) ?? { src, target, words: [] };
-    if (!g.words.includes(text)) g.words.push(text);
+    const g = groups.get(gk) ?? { src, target, words: [], seenKeys: new Set<string>() };
+    if (!g.seenKeys.has(k)) {
+      g.seenKeys.add(k);
+      g.words.push(text);
+    }
     groups.set(gk, g);
   }
   for (const g of groups.values()) {
@@ -147,6 +177,11 @@ export function retry(word: string, src: Lang, target: Lang, context: string, ai
   const k = keyOf(word, src, target);
   cache.delete(k);
   transientErrorAt.delete(k);
+  nextBatchAt = 0;
+  if (pumpTimer !== undefined) {
+    clearTimeout(pumpTimer);
+    pumpTimer = undefined;
+  }
   request([{ text: word, src }], () => target, context, aiAllowed);
 }
 
@@ -165,6 +200,12 @@ export function resetTranslationCacheForTests() {
   cache.clear();
   transientErrorAt.clear();
   queue.length = 0;
+  running = 0;
+  nextBatchAt = 0;
+  if (pumpTimer !== undefined) {
+    clearTimeout(pumpTimer);
+    pumpTimer = undefined;
+  }
   emit();
 }
 

@@ -200,7 +200,11 @@ function WordContextMenu({ word, src, target, context, aiAllowed, onSelect, chil
             ) : r.status === "ok" ? (
               <p dir="auto" className="mt-1 text-sm font-medium text-primary">{r.t}</p>
             ) : (
-              <p className="mt-1 text-xs text-muted-foreground">{t("თარგმანი მიუწვდომელია.")}</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {r.reason === "rate_limited"
+                  ? `${t("თარგმანი მიუწვდომელია.")} ${t("ძალიან ბევრი მოთხოვნა — სცადე ცოტა ხანში.")}`
+                  : t("თარგმანი მიუწვდომელია.")}
+              </p>
             )}
           </div>
           {r?.status === "ok" && (
