@@ -658,21 +658,68 @@ export function createLexiFox3D(
   headPivot.add(muzzleBridge);
 
   for (const side of [-1, 1] as const) {
-    const whiskerPad = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.082, 10, 8)), creamMat);
+    const padGeo = new THREE.SphereGeometry(0.082, 28, 20);
+    const padPos = padGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < padPos.count; i++) {
+      const x = padPos.getX(i);
+      const y = padPos.getY(i);
+      const z = padPos.getZ(i);
+      // Slightly fuller forward-facing whisker cushions, tapered toward the nose.
+      const taper = 1 - Math.max(0, z) * 0.13;
+      padPos.setXYZ(i, x * taper, y * (1 + Math.max(0, -y) * 0.08), z * 1.08);
+    }
+    padGeo.computeVertexNormals();
+    const whiskerPad = new THREE.Mesh(reg.trackGeo(padGeo), creamMat);
     whiskerPad.position.set(side * 0.055, -0.095, 0.305);
     whiskerPad.scale.set(1.05, 0.82, 1.12);
+    whiskerPad.castShadow = true;
     headPivot.add(whiskerPad);
   }
 
-  const chin = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.075, 10, 8)), creamMat);
+  const chin = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.075, 24, 18)), creamMat);
   chin.position.set(0, -0.135, 0.28);
   chin.scale.set(1.1, 0.7, 1.05);
+  chin.castShadow = true;
   headPivot.add(chin);
 
-  const nose = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.046, 12, 10)), pupilMat);
+  // Soft triangular fox nose with a rounded bridge, subtle nostrils and wet highlight.
+  const noseGeo = new THREE.SphereGeometry(0.046, 32, 24);
+  const nosePos = noseGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < nosePos.count; i++) {
+    const x = nosePos.getX(i);
+    const y = nosePos.getY(i);
+    const z = nosePos.getZ(i);
+    const lowerTaper = 1 - Math.max(0, -y) * 0.34;
+    nosePos.setXYZ(i, x * lowerTaper, y * 0.82, z * (1 - Math.max(0, y) * 0.18));
+  }
+  noseGeo.computeVertexNormals();
+  const noseMat = reg.trackMat(new THREE.MeshPhysicalMaterial({
+    color: "#21151a",
+    roughness: 0.2,
+    metalness: 0.02,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.12,
+  }));
+  const nose = new THREE.Mesh(reg.trackGeo(noseGeo), noseMat);
   nose.position.set(0, -0.048, 0.39);
-  nose.scale.set(1.15, 0.85, 0.9);
+  nose.scale.set(1.18, 0.92, 0.92);
+  nose.castShadow = true;
   headPivot.add(nose);
+
+  const nostrilMat = reg.trackMat(new THREE.MeshStandardMaterial({ color: "#120d12", roughness: 0.72 }));
+  for (const side of [-1, 1] as const) {
+    const nostril = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.007, 12, 8)), nostrilMat);
+    nostril.position.set(side * 0.022, -0.052, 0.428);
+    nostril.scale.set(1.35, 0.72, 0.42);
+    headPivot.add(nostril);
+  }
+  const noseGlint = new THREE.Mesh(
+    reg.trackGeo(new THREE.SphereGeometry(0.006, 12, 8)),
+    whiteGlossMat,
+  );
+  noseGlint.position.set(-0.012, -0.031, 0.429);
+  noseGlint.scale.set(1.1, 0.65, 0.35);
+  headPivot.add(noseGlint);
 
   // Expressive layered eyes with sculpted lids, radial iris detail and swept brows.
   const makeEye = (side: -1 | 1) => {
