@@ -2,6 +2,7 @@
 // 7 Signature Biomes + Adaptive GPU Quality + Fantasy Portrait HUD + Embedded Language Quests).
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import {
   ArrowUp,
@@ -647,6 +648,82 @@ export function WordQuest3DAdventure({
       const clock = new THREE.Clock();
       const isReduced = detectReducedMotion();
 
+      // Load Lexi as a textured, skinned red fox with real quadruped animation clips.
+      // The procedural hero remains as a fallback if the external GLB cannot load.
+      let foxMixer: THREE.AnimationMixer | null = null;
+      let foxVisualRoot: THREE.Group | null = null;
+      let activeFoxClipName = "";
+      const foxActions = new Map<string, THREE.AnimationAction>();
+      const foxLoader = new GLTFLoader();
+      foxLoader.load(
+        "https://tevy.dev/models/red-fox/v1/lod0.glb",
+        (gltf) => {
+          if (disposed) return;
+          const foxVisual = new THREE.Group();
+          foxVisual.name = "LexiRealisticRedFox";
+          const foxBounds = new THREE.Box3().setFromObject(gltf.scene);
+          const foxSize = new THREE.Vector3();
+          const foxCenter = new THREE.Vector3();
+          foxBounds.getSize(foxSize);
+          foxBounds.getCenter(foxCenter);
+          // Normalize the imported animal to a grounded, centered local origin.
+          gltf.scene.position.set(-foxCenter.x, -foxBounds.min.y, -foxCenter.z);
+          foxVisual.scale.setScalar(1.55);
+          foxVisual.add(gltf.scene);
+
+          // Lexi keeps her signature red neckerchief, now fitted to the real fox silhouette.
+          const scarfMaterial = new THREE.MeshStandardMaterial({
+            color: "#dc2626",
+            roughness: 0.82,
+            metalness: 0,
+          });
+          const scarfBand = new THREE.Mesh(
+            new THREE.TorusGeometry(Math.max(0.085, foxSize.x * 0.56), 0.022, 12, 40),
+            scarfMaterial,
+          );
+          scarfBand.name = "LexiRedScarf";
+          scarfBand.rotation.x = Math.PI / 2;
+          scarfBand.position.set(0, foxSize.y * 0.67, foxSize.z * 0.19);
+          scarfBand.castShadow = true;
+          foxVisual.add(scarfBand);
+
+          // Preserve the existing contact shadow and gameplay root transform.
+          lexiRig.bodyPivot.visible = false;
+          lexiRig.slashArc.visible = false;
+          lexiRig.root.add(foxVisual);
+          foxVisualRoot = foxVisual;
+          foxMixer = new THREE.AnimationMixer(gltf.scene);
+          for (const clip of gltf.animations) {
+            const key = clip.name.toLowerCase().replace(/[^a-z]/g, "");
+            foxActions.set(key, foxMixer.clipAction(clip));
+          }
+          // Start in a true idle loop; movement states switch to the authored walk/trot.
+          const idleAction = foxActions.get("idle");
+          if (idleAction) {
+            idleAction.reset().setLoop(THREE.LoopRepeat, Infinity).play();
+            activeFoxClipName = "idle";
+          }
+        },
+        undefined,
+        () => {
+          // Keep the existing playable procedural character if the asset host is unavailable.
+        },
+      );
+
+      const setFoxAnimation = (state: string) => {
+        if (!foxMixer || foxActions.size === 0) return;
+        const targetName =
+          state === "walking" ? "walk" :
+          state === "running" ? "trot" :
+          state === "interaction" ? "graze" : "idle";
+        const next = foxActions.get(targetName) ?? foxActions.get("idle");
+        if (!next || activeFoxClipName === targetName) return;
+        const previous = foxActions.get(activeFoxClipName);
+        next.reset().setLoop(THREE.LoopRepeat, Infinity).fadeIn(0.2).play();
+        previous?.fadeOut(0.2);
+        activeFoxClipName = targetName;
+      };
+
       const afterDraw = (cb: () => void) => {
         const gl = renderer.getContext() as WebGL2RenderingContext;
         if (typeof gl.fenceSync === "function") {
@@ -722,6 +799,8 @@ export function WordQuest3DAdventure({
         lexiRig.root.position.set(sim.player.x, sim.player.y, sim.player.z);
         lexiRig.root.rotation.y = sim.player.yaw;
         animateLexiFox3D(lexiRig, sim.player.animState, sim.elapsed, sim.player.invulnTimer, dt);
+        setFoxAnimation(sim.player.animState);
+        foxMixer?.update(dt);
 
         // Keep tight directional shadow frustum centered around Lexi for crisp mobile shadows
         sun.position.set(sim.player.x + 22, sim.player.y + 34, sim.player.z + 16);
@@ -980,6 +1059,19 @@ export function WordQuest3DAdventure({
         renderer.domElement.removeEventListener("wheel", onWheel);
         renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
         reg.disposeAll();
+        foxMixer?.stopAllAction();
+        foxVisualRoot?.traverse((object) => {
+          const mesh = object as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          mesh.geometry.dispose();
+          const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const material of materials) {
+            for (const value of Object.values(material)) {
+              if (value instanceof THREE.Texture) value.dispose();
+            }
+            material.dispose();
+          }
+        });
         envRT.dispose();
         renderer.dispose();
       };
