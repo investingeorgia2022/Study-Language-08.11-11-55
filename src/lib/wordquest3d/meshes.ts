@@ -934,12 +934,32 @@ export function animateLexiFox3D(
   rig.legR.rotation.x = p.legRx;
   (rig.slashArc.material as THREE.MeshBasicMaterial).opacity = p.slashOpacity;
 
-  rig.earL.rotation.x = Math.sin(elapsed * 2.1) * 0.05;
-  rig.earR.rotation.x = Math.cos(elapsed * 2.4) * 0.05;
+  // Secondary motion gives the fox a more alive, layered performance:
+  // ears react independently, the tail has a soft follow-through, and the scarf
+  // ribbons lag behind locomotion instead of moving like rigid hinges.
+  const locomotion = strideFreq > 0 ? Math.min(1, strideFreq / 14.5) : 0;
+  const alertBeat = state === "interaction" ? Math.sin(elapsed * 10) : 0;
+  const idleEarTilt = state === "idle" ? Math.sin(elapsed * 0.82) * 0.035 : 0;
+  rig.earL.rotation.x = Math.sin(elapsed * (2.1 + locomotion * 3.2)) * (0.045 + locomotion * 0.035);
+  rig.earR.rotation.x = Math.cos(elapsed * (2.4 + locomotion * 2.8) + 0.6) * (0.05 + locomotion * 0.04);
+  rig.earL.rotation.z = -0.035 + idleEarTilt - alertBeat * 0.025;
+  rig.earR.rotation.z = 0.035 - idleEarTilt + alertBeat * 0.025;
+
+  // Tail roll adds a visible third axis of motion and a small delayed counter-sway.
   rig.tailPivot.rotation.y = p.tailYaw;
-  rig.tailPivot.rotation.x = p.tailPitch;
-  rig.scarfTailA.rotation.y = Math.sin(elapsed * 5.2 + strideFreq * 0.2) * 0.24;
-  rig.scarfTailB.rotation.y = Math.cos(elapsed * 4.8 + strideFreq * 0.2) * 0.21;
+  rig.tailPivot.rotation.x = p.tailPitch + Math.sin(elapsed * (tailWagSpeed * 0.5) - 0.7) * tailWagAmp * 0.12;
+  rig.tailPivot.rotation.z = Math.sin(elapsed * (tailWagSpeed * 0.72) - 0.9) * tailWagAmp * 0.16;
+
+  const scarfPhase = elapsed * (5.2 + locomotion * 5.5) + strideFreq * 0.2;
+  rig.scarfTailA.rotation.y = Math.sin(scarfPhase) * (0.2 + locomotion * 0.16);
+  rig.scarfTailA.rotation.x = Math.cos(scarfPhase * 0.72) * (0.08 + locomotion * 0.13);
+  rig.scarfTailB.rotation.y = Math.cos(scarfPhase * 0.91 + 0.8) * (0.18 + locomotion * 0.15);
+  rig.scarfTailB.rotation.x = Math.sin(scarfPhase * 0.67 + 0.5) * (0.07 + locomotion * 0.12);
+
+  // Tiny gaze drift prevents the face from feeling frozen between actions.
+  const gaze = state === "idle" ? Math.sin(elapsed * 0.63) * 0.035 : alertBeat * 0.018;
+  rig.eyeL.rotation.y = gaze;
+  rig.eyeR.rotation.y = gaze;
 }
 
 // ---- Sculpted Floating Island World Assembly (7 Distinct Biomes + AAA Foliage & Architecture) ----
