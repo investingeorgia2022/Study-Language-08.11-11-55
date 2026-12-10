@@ -3,6 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import {
   ArrowUp,
   Backpack,
@@ -483,14 +487,14 @@ export function WordQuest3DAdventure({
 
       const reg = createDisposableRegistry();
       const scene = new THREE.Scene();
-      const camera = new THREE.PerspectiveCamera(52, width / height, 0.15, 240);
+      const camera = new THREE.PerspectiveCamera(48, width / height, 0.12, 260);
 
       // PMREM studio environment reflections
       const pmrem = new THREE.PMREMGenerator(renderer);
       const roomEnv = new RoomEnvironment();
       const envRT = pmrem.fromScene(roomEnv, 0.04);
       scene.environment = envRT.texture;
-      scene.environmentIntensity = 0.5;
+      scene.environmentIntensity = quality.tier === "high" ? 0.72 : 0.58;
       roomEnv.dispose();
       pmrem.dispose();
 
@@ -517,9 +521,37 @@ export function WordQuest3DAdventure({
       scene.add(sun);
       scene.add(sun.target);
 
-      const rim = new THREE.DirectionalLight("#93c5fd", 0.58);
+      const rim = new THREE.DirectionalLight("#93c5fd", quality.tier === "high" ? 0.82 : 0.62);
       rim.position.set(-22, 14, -24);
       scene.add(rim);
+
+      // Cinematic post-processing: restrained HDR bloom makes magical runes, crystals,
+      // portal energy, lanterns and treasure highlights glow without washing out the world.
+      // Keep the direct renderer path on software GPUs / eco mode for reliable Android fallback.
+      let composer: EffectComposer | null = null;
+      if (!isSoftwareGl && quality.tier !== "eco") {
+        try {
+          composer = new EffectComposer(renderer);
+          composer.addPass(new RenderPass(scene, camera));
+          composer.addPass(
+            new UnrealBloomPass(
+              new THREE.Vector2(width, height),
+              quality.tier === "high" ? 0.58 : 0.34,
+              0.62,
+              quality.tier === "high" ? 0.84 : 0.9,
+            ),
+          );
+          composer.addPass(new OutputPass());
+          composer.setSize(width, height);
+        } catch {
+          composer?.dispose();
+          composer = null;
+        }
+      }
+      const renderFrame = () => {
+        if (composer) composer.render();
+        else renderer.render(scene, camera);
+      };
 
       // Build AAA 3D Floating Island World + Articulated Lexi the Fox
       const worldRefs = buildIslandWorld3D(scene, bp, reg, quality);
@@ -587,6 +619,7 @@ export function WordQuest3DAdventure({
               camera.aspect = nw / nh;
               camera.updateProjectionMatrix();
               renderer.setSize(nw, nh, false);
+              composer?.setSize(nw, nh);
             })
           : null;
       resizeObserver?.observe(container);
@@ -900,7 +933,7 @@ export function WordQuest3DAdventure({
       };
 
       stepAndSyncScene(0.016);
-      renderer.render(scene, camera);
+      renderFrame();
       setSceneReady(true);
 
       const loop = () => {
@@ -908,7 +941,7 @@ export function WordQuest3DAdventure({
         const dt = Math.min(0.05, Math.max(0.001, clock.getDelta()));
         if (document.visibilityState !== "hidden") {
           stepAndSyncScene(dt);
-          renderer.render(scene, camera);
+          renderFrame();
         }
         if (isSoftwareGl) {
           afterDraw(loop);
@@ -935,6 +968,7 @@ export function WordQuest3DAdventure({
         renderer.domElement.removeEventListener("wheel", onWheel);
         renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
         reg.disposeAll();
+        composer?.dispose();
         envRT.dispose();
         renderer.dispose();
       };
