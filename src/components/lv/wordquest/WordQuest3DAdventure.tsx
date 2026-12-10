@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import {
   ArrowUp,
@@ -654,7 +656,14 @@ export function WordQuest3DAdventure({
       let foxVisualRoot: THREE.Group | null = null;
       let activeFoxClipName = "";
       const foxActions = new Map<string, THREE.AnimationAction>();
-      const foxLoader = new GLTFLoader();
+      // Tevy GLBs use meshopt-compressed geometry and KTX2 textures.
+      // Configure both decoders before loading so the real fox does not silently fall back.
+      const foxKtx2Loader = new KTX2Loader()
+        .setTranscoderPath("https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/libs/basis/")
+        .detectSupport(renderer);
+      const foxLoader = new GLTFLoader()
+        .setKTX2Loader(foxKtx2Loader)
+        .setMeshoptDecoder(MeshoptDecoder);
       foxLoader.load(
         "https://tevy.dev/models/red-fox/v1/lod0.glb",
         (gltf) => {
@@ -1064,6 +1073,7 @@ export function WordQuest3DAdventure({
         renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
         reg.disposeAll();
         foxMixer?.stopAllAction();
+        foxKtx2Loader.dispose();
         foxVisualRoot?.traverse((object) => {
           const mesh = object as THREE.Mesh;
           if (!mesh.isMesh) return;
