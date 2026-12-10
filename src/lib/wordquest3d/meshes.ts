@@ -960,8 +960,8 @@ function createTerrainMesh(
 ): THREE.Group {
   const g = new THREE.Group();
   const radius = bp.radius;
-  const rings = 48;
-  const sectors = 88;
+  const rings = 64;
+  const sectors = 112;
   const vertices: number[] = [];
   const uvs: number[] = [];
   const colors: number[] = [];
@@ -994,7 +994,12 @@ function createTerrainMesh(
       const theta = (s / sectors) * Math.PI * 2;
       const x = Math.cos(theta) * rad;
       const z = Math.sin(theta) * rad;
-      const y = groundHeightAt(bp.islandId, x, z);
+      const baseY = groundHeightAt(bp.islandId, x, z);
+      // Fine-scale organic relief breaks up the perfectly smooth procedural surface.
+      // Keep displacement subtle so collision and traversal heights remain authoritative.
+      const edgeFade = Math.max(0, 1 - Math.pow(rad / radius, 5));
+      const microRelief = (Math.sin(x * 1.7 + Math.cos(z * 1.15)) * Math.cos(z * 1.55 - x * 0.42)) * 0.055 * edgeFade;
+      const y = baseY + microRelief;
       vertices.push(x, y, z);
       uvs.push(x / (radius * 2) + 0.5, z / (radius * 2) + 0.5);
 
@@ -1380,6 +1385,34 @@ function createObstacleMesh(
       crownTop.castShadow = true;
       crownTop.receiveShadow = true;
       g.add(crownTop);
+
+      // Layered canopy lobes create a broad, storybook tree silhouette instead of one simple blob.
+      for (let l = 0; l < 7; l++) {
+        const a = (l / 7) * Math.PI * 2;
+        const lobe = new THREE.Mesh(
+          reg.trackGeo(new THREE.IcosahedronGeometry(0.82 + (l % 3) * 0.1, 1)),
+          l % 2 === 0 ? leafMatB : leafMatA,
+        );
+        lobe.position.set(Math.cos(a) * 1.05, obs.height * 0.59 + (l % 3) * 0.22, Math.sin(a) * 1.05);
+        lobe.scale.set(1.08, 0.86 + (l % 2) * 0.12, 0.98);
+        lobe.rotation.set((l % 3) * 0.12, a, (l % 2 ? 1 : -1) * 0.1);
+        lobe.castShadow = true;
+        g.add(lobe);
+      }
+
+      // Exposed root buttresses visually anchor the trunk into the island soil.
+      for (let r = 0; r < 5; r++) {
+        const a = (r / 5) * Math.PI * 2;
+        const root = new THREE.Mesh(
+          reg.trackGeo(new THREE.CylinderGeometry(0.055, 0.19, 1.05, 7)),
+          barkMat,
+        );
+        root.position.set(Math.cos(a) * 0.48, 0.22, Math.sin(a) * 0.48);
+        root.rotation.z = Math.cos(a) * 0.72;
+        root.rotation.x = -Math.sin(a) * 0.72;
+        root.castShadow = true;
+        g.add(root);
+      }
 
       for (let i = 0; i < branchConfigs.length; i++) {
         const bc = branchConfigs[i]!;
@@ -2261,7 +2294,7 @@ export function buildIslandWorld3D(
 
   // Dense Wind-Reactive Stylized Grass Tufts + Wildflowers + Mossy Pebbles (All InstancedMesh!)
   let windFoliage: THREE.InstancedMesh | null = null;
-  const grassCount = Math.round(310 * quality.foliageMultiplier);
+  const grassCount = Math.round(720 * quality.foliageMultiplier);
   if (grassCount > 0) {
     const bladeGeo = createCrossedGrassTuftGeo(reg);
     const bladeMat = reg.trackMat(
@@ -2326,7 +2359,7 @@ export function buildIslandWorld3D(
   }
 
   // Wildflower Clusters (InstancedMesh)
-  const flowerCount = Math.round(105 * quality.foliageMultiplier);
+  const flowerCount = Math.round(210 * quality.foliageMultiplier);
   if (flowerCount > 0 && bp.islandId !== "dragons_challenge") {
     const flGeo = createWildflowerGeo(reg);
     const flMat = reg.trackMat(new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.45, side: THREE.DoubleSide }));
@@ -2368,7 +2401,7 @@ export function buildIslandWorld3D(
   }
 
   // Scattered Ground Pebbles & Border Stones (InstancedMesh)
-  const pebbleCount = Math.round(75 * quality.foliageMultiplier);
+  const pebbleCount = Math.round(150 * quality.foliageMultiplier);
   if (pebbleCount > 0) {
     const pebGeo = reg.trackGeo(new THREE.DodecahedronGeometry(0.24, 0));
     const pebMat = reg.trackMat(
