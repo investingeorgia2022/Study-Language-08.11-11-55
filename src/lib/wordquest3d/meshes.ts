@@ -504,6 +504,39 @@ export function createLexiFox3D(
   cranium.castShadow = true;
   headPivot.add(cranium);
 
+  // Fine sculpted fur silhouette: a single low-poly tuft mesh is instanced over
+  // the cranium surface. This adds a soft, groomed edge in close camera shots
+  // without hundreds of individual draw calls or changing the fox proportions.
+  const furTuftGeo = reg.trackGeo(new THREE.ConeGeometry(0.026, 0.105, 5, 1));
+  const furTufts = new THREE.InstancedMesh(furTuftGeo, furMat, 112);
+  furTufts.name = "LexiHeadGroomedFur";
+  furTufts.castShadow = true;
+  furTufts.receiveShadow = true;
+  const furDummy = new THREE.Object3D();
+  const furNormal = new THREE.Vector3();
+  let furIndex = 0;
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < 180 && furIndex < 112; i++) {
+    const yUnit = 1 - (i / 179) * 2;
+    const ring = Math.sqrt(Math.max(0, 1 - yUnit * yUnit));
+    const theta = goldenAngle * i;
+    const xUnit = Math.cos(theta) * ring;
+    const zUnit = Math.sin(theta) * ring;
+    // Keep the eye line and muzzle readable; groom the crown, temples and back.
+    if (zUnit > 0.68 && yUnit < 0.52 && yUnit > -0.28 && Math.abs(xUnit) < 0.72) continue;
+    furNormal.set(xUnit / 1.12, yUnit / 0.96, zUnit).normalize();
+    furDummy.position.set(xUnit * 0.32, yUnit * 0.32, zUnit * 0.32);
+    furDummy.position.addScaledVector(furNormal, 0.026);
+    furDummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), furNormal);
+    const tuftScale = 0.72 + ((i * 17) % 7) * 0.075;
+    furDummy.scale.set(0.78, tuftScale, 0.78);
+    furDummy.updateMatrix();
+    furTufts.setMatrixAt(furIndex++, furDummy.matrix);
+  }
+  furTufts.count = furIndex;
+  furTufts.instanceMatrix.needsUpdate = true;
+  headPivot.add(furTufts);
+
   // Forehead orange fur crest tuft
   for (let f = 0; f < 3; f++) {
     const crest = new THREE.Mesh(reg.trackGeo(new THREE.SphereGeometry(0.095 - f * 0.012, 10, 8)), furMat);
