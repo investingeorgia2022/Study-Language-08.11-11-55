@@ -1,3 +1,4 @@
+
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { zodValidator } from "@tanstack/zod-adapter";
 import { z } from "zod";
@@ -10,7 +11,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { safePath, useAuth } from "@/lib/auth";
 import { useT } from "@/lib/i18n";
 
-const APP_URL = "https://linguavision.net";
+const APP_URL = "https://www.linguavision.net";
 
 export const Route = createFileRoute("/auth")({
   validateSearch: zodValidator(
