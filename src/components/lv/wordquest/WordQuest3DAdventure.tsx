@@ -500,6 +500,108 @@ export function WordQuest3DAdventure({
 
       // Lighting Rig: Hemisphere + Warm Shadow-Casting Sun + Cool Rim Light
       const bp = sim.blueprint;
+
+      // Immersive atmosphere: a true gradient sky dome, aerial perspective and a distant
+      // floating archipelago create depth beyond the playable island without changing physics.
+      scene.background = new THREE.Color(bp.palette.skyTop);
+      scene.fog = new THREE.FogExp2(bp.palette.fogColor, Math.max(0.0018, bp.palette.fogDensity * 0.42));
+
+      const skyGeometry = reg.trackGeo(new THREE.SphereGeometry(238, 32, 20));
+      const skyMaterial = reg.trackMat(new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        uniforms: {
+          uTop: { value: new THREE.Color(bp.palette.skyTop) },
+          uHorizon: { value: new THREE.Color(bp.palette.skyBottom) },
+          uSun: { value: new THREE.Color(bp.palette.sunColor) },
+        },
+        vertexShader: `
+          varying vec3 vSkyDirection;
+          void main() {
+            vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+            vSkyDirection = normalize(worldPosition.xyz - cameraPosition);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uTop;
+          uniform vec3 uHorizon;
+          uniform vec3 uSun;
+          varying vec3 vSkyDirection;
+          void main() {
+            vec3 dir = normalize(vSkyDirection);
+            float height = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
+            float gradient = smoothstep(0.18, 0.82, height);
+            vec3 sky = mix(uHorizon, uTop, gradient);
+            float sunHalo = pow(max(dot(dir, normalize(vec3(-0.42, 0.34, -0.84))), 0.0), 10.0);
+            float sunCore = pow(max(dot(dir, normalize(vec3(-0.42, 0.34, -0.84))), 0.0), 180.0);
+            sky += uSun * (sunHalo * 0.20 + sunCore * 0.72);
+            float haze = 1.0 - smoothstep(-0.12, 0.34, dir.y);
+            sky = mix(sky, uHorizon, haze * 0.24);
+            gl_FragColor = vec4(sky, 1.0);
+          }
+        `,
+      }));
+      const skyDome = new THREE.Mesh(skyGeometry, skyMaterial);
+      skyDome.frustumCulled = false;
+      skyDome.renderOrder = -1000;
+      scene.add(skyDome);
+
+      // Soft, layered cloud banks sit on the horizon; shared geometry keeps mobile draw cost low.
+      const cloudGeometry = reg.trackGeo(new THREE.SphereGeometry(1, 12, 8));
+      const cloudMaterial = reg.trackMat(new THREE.MeshBasicMaterial({
+        color: "#f4f8ff",
+        transparent: true,
+        opacity: quality.tier === "high" ? 0.24 : 0.15,
+        depthWrite: false,
+        fog: true,
+      }));
+      const cloudSeeds = [
+        [-92, 31, -108, 18], [-42, 43, -132, 15], [28, 35, -118, 19],
+        [104, 29, -72, 17], [126, 39, 24, 20], [72, 46, 112, 16],
+        [-18, 34, 136, 18], [-116, 28, 68, 15], [-142, 42, -8, 17],
+      ];
+      for (const [cx, cy, cz, spread] of cloudSeeds) {
+        const cloud = new THREE.Group();
+        for (let puff = 0; puff < 5; puff++) {
+          const blob = new THREE.Mesh(cloudGeometry, cloudMaterial);
+          const angle = (puff / 5) * Math.PI * 2;
+          blob.position.set(Math.cos(angle) * spread * 0.34, (puff % 2) * 1.2, Math.sin(angle) * spread * 0.2);
+          blob.scale.set(spread * (0.34 + (puff % 3) * 0.08), 2.2 + (puff % 2), spread * 0.22);
+          cloud.add(blob);
+        }
+        cloud.position.set(cx, cy, cz);
+        scene.add(cloud);
+      }
+
+      // Distant sky-islands provide parallax scale cues and make the playable island feel airborne.
+      const distantRockGeo = reg.trackGeo(new THREE.IcosahedronGeometry(1, 1));
+      const distantGrassGeo = reg.trackGeo(new THREE.CylinderGeometry(0.72, 0.88, 0.34, 9, 1));
+      const distantRockMat = reg.trackMat(new THREE.MeshStandardMaterial({
+        color: bp.palette.cliffStone, roughness: 1, flatShading: true,
+      }));
+      const distantGrassMat = reg.trackMat(new THREE.MeshStandardMaterial({
+        color: bp.palette.grassPrimary, roughness: 0.96, flatShading: true,
+      }));
+      const distantIslands = [
+        [-104, 22, -88, 8], [-58, 34, -142, 6], [46, 27, -128, 9],
+        [116, 19, -54, 7], [132, 31, 74, 8], [24, 38, 142, 6],
+        [-92, 25, 112, 9], [-148, 35, 8, 7],
+      ];
+      for (const [ix, iy, iz, scale] of distantIslands) {
+        const island = new THREE.Group();
+        const rock = new THREE.Mesh(distantRockGeo, distantRockMat);
+        rock.scale.set(scale, scale * 0.58, scale * 0.86);
+        rock.position.y = -scale * 0.28;
+        island.add(rock);
+        const crown = new THREE.Mesh(distantGrassGeo, distantGrassMat);
+        crown.scale.set(scale * 0.86, 1, scale * 0.76);
+        crown.position.y = scale * 0.18;
+        island.add(crown);
+        island.position.set(ix, iy, iz);
+        island.rotation.y = (ix + iz) * 0.003;
+        scene.add(island);
+      }
       const hemi = new THREE.HemisphereLight(bp.palette.hemiSky, bp.palette.hemiGround, 0.92);
       scene.add(hemi);
 
