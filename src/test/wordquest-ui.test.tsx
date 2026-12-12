@@ -110,6 +110,7 @@ function renderWorkspace(
 describe("WordQuest UI flows", () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     vi.clearAllMocks();
     mockInitialSnapshotRef.current = null;
     mockSubmitWordQuestMission.mockResolvedValue({
@@ -163,7 +164,7 @@ describe("WordQuest UI flows", () => {
     cleanup();
   });
 
-  it("navigates Home -> World Map (7 islands) -> Island -> Mission Select -> Active Play and persists global sound toggle", async () => {
+  it("navigates Home -> World Map (10 islands) -> Island -> Mission Select -> Active Play and persists global sound toggle", async () => {
     renderWorkspace("ka");
 
     expect(screen.getByTestId("wordquest-screen-home")).toBeInTheDocument();
@@ -175,12 +176,14 @@ describe("WordQuest UI flows", () => {
     expect(soundBtn).toHaveAttribute("aria-pressed", "false");
     expect(localStorage.getItem("lv.wordquest.sound")).toBe("0");
 
-    // Go to World Map -> verify 7 floating islands
+    // Go to World Map -> verify 10 floating islands
     fireEvent.click(screen.getByRole("button", { name: "თავგადასავლის რუკა" }));
     const map = await screen.findByTestId("wordquest-world-map");
     expect(map).toBeInTheDocument();
     expect(screen.getAllByText("მისალმების კუნძული").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("ლეგენდარული კუნძული").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("ლაჟვარდოვანი ლაგუნა").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("ვარსკვლავური ნექსუსი").length).toBeGreaterThanOrEqual(1);
 
     // Select Welcome Island -> Island Details (desktop + mobile render buttons)
     const islandBtns = screen.getAllByRole("button", { name: /მისალმების კუნძული/i });
@@ -453,9 +456,21 @@ describe("WordQuest UI flows", () => {
     const adventure = await screen.findByTestId("wordquest-3d-adventure");
     expect(adventure).toBeInTheDocument();
 
-    // Virtual thumb joystick and mobile Jump/Interact/Strike controls are rendered
+    // Virtual thumb joystick and mobile Jump/Interact/Strike controls are rendered with non-overlapping mobile offsets
     const joystick = screen.getByTestId("wq3d-joystick");
     expect(joystick).toBeInTheDocument();
+    expect(joystick.className).toContain("bottom-3 left-3");
+    const mobileActions = screen.getByTestId("wq3d-mobile-actions");
+    expect(mobileActions.className).toContain("bottom-3 right-3");
+    const wordPouchBtn = screen.getByTestId("wq3d-word-pouch-btn");
+    expect(wordPouchBtn).toHaveTextContent("დონე 1/3");
+
+    // Floating exit-fullscreen icon-only button is rendered without visible text
+    const floatingExitFs = screen.getByTestId("wq3d-floating-exit-fs");
+    expect(floatingExitFs).toBeInTheDocument();
+    expect(floatingExitFs).toHaveAttribute("aria-label", "სრული ეკრანიდან გამოსვლა");
+    expect(floatingExitFs.textContent?.trim()).toBe("");
+
     const jumpBtn = screen.getByTestId("wq3d-btn-jump");
     const interactBtn = screen.getByTestId("wq3d-btn-interact");
     const strikeBtn = screen.getByTestId("wq3d-btn-strike");
@@ -483,15 +498,57 @@ describe("WordQuest UI flows", () => {
     expect(qualityBtn).toHaveTextContent("ეკო");
     expect(localStorage.getItem("lv.wordquest.3dquality")).toBe("eco");
 
-    // Open Island Switcher drawer and verify all 7 floating islands appear
+    // Open 5-Fox Hero Switcher drawer, verify all 5 foxes appear, and select Knight Lexi
+    fireEvent.click(screen.getByTestId("wq3d-hero-switcher-btn"));
+    expect(await screen.findByTestId("wq3d-hero-drawer")).toBeInTheDocument();
+    expect(screen.getByTestId("wq3d-hero-option-explorer")).toBeInTheDocument();
+    expect(screen.getByTestId("wq3d-hero-option-knight")).toBeInTheDocument();
+    expect(screen.getByTestId("wq3d-hero-option-archer")).toBeInTheDocument();
+    expect(screen.getByTestId("wq3d-hero-option-samurai")).toBeInTheDocument();
+    expect(screen.getByTestId("wq3d-hero-option-mystic")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("wq3d-hero-option-knight"));
+    expect(localStorage.getItem("lv.wordquest.hero")).toBe("knight");
+
+    // Open Island Switcher drawer and verify all 10 floating islands appear
     fireEvent.click(screen.getByTestId("wq3d-island-switcher-btn"));
     expect(await screen.findByText("მცურავი კუნძულების არქიპელაგი")).toBeInTheDocument();
     expect(screen.getByText("დრაკონის გამოწვევა")).toBeInTheDocument();
+    expect(screen.getByText("ლაჟვარდოვანი ლაგუნა")).toBeInTheDocument();
+    expect(screen.getByText("ღრუბლების ციტადელი")).toBeInTheDocument();
+    expect(screen.getByText("ვარსკვლავური ნექსუსი")).toBeInTheDocument();
 
-    // In headless jsdom without WebGL, graceful fallback appears and navigates back to Island missions cleanly
+    // In headless jsdom without WebGL, graceful fallback appears with retry + exit buttons
+    expect(await screen.findByRole("button", { name: "3D სცენის აღდგენა" })).toBeInTheDocument();
     const fallbackBtn = await screen.findByRole("button", { name: "მისიების გახსნა" });
     expect(screen.getByTestId("wq3d-webgl-fallback")).toBeInTheDocument();
     fireEvent.click(fallbackBtn);
     expect(screen.getByTestId("wordquest-screen-island")).toBeInTheDocument();
+  });
+
+  it("renders compact non-scrolling in-scene SinglePlayerMission options cleanly", () => {
+    const welcome = WORDQUEST_ISLANDS[0]!;
+    const huntMission = welcome.missions[0]!;
+    render(
+      <LangProvider initial="ka">
+        <SinglePlayerMission
+          island={welcome}
+          mission={huntMission}
+          learningLang="en"
+          explanationLang="ka"
+          soundEnabled={false}
+          onToggleSound={vi.fn()}
+          onBack={vi.fn()}
+          onFinish={vi.fn()}
+          compactInScene
+        />
+      </LangProvider>,
+    );
+
+    const card = screen.getByTestId("wordquest-active-mission");
+    expect(card.className).toContain("p-2.5");
+    const compactOpts = screen
+      .getAllByRole("button")
+      .filter((btn) => btn.className.includes("min-h-9"));
+    expect(compactOpts).toHaveLength(4);
   });
 });

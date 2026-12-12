@@ -1,5 +1,5 @@
-// AAA Fantasy Archipelago World Map showcasing all 7 distinct floating biomes,
-// celestial starlight sky trails, sculpted island pedestals, lock/unlock badges, and Lexi.
+// Cinema 3D Archipelago World Map showcasing all 10 real Cinema 3D worlds,
+// celestial starlight sky trails, animated Cinema portals, lock/unlock badges, and Lexi.
 import { Compass, Lock, Sparkles, Star, Trophy } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import {
@@ -9,6 +9,7 @@ import {
   type IslandId,
   type MissionProgressRecord,
 } from "@/lib/wordquest";
+import { CINEMA_CHARACTERS, getCinemaIslandConfig } from "@/lib/wordquest3d/cinemaAssets";
 import { cn } from "@/lib/utils";
 import { LexiFox } from "./LexiFox";
 
@@ -17,16 +18,6 @@ type WorldMapProps = {
   selectedIslandId: IslandId;
   progress: MissionProgressRecord[];
   onSelectIsland: (island: IslandDefinition) => void;
-};
-
-const BIOME_SKY_BACKDROP: Record<IslandId, string> = {
-  welcome_island: "linear-gradient(180deg, #38bdf8 0%, #0284c7 48%, #15803d 100%)",
-  forest_of_words: "linear-gradient(180deg, #065f46 0%, #047857 52%, #115e59 100%)",
-  crystal_mountain: "linear-gradient(180deg, #1e1b4b 0%, #4338ca 52%, #0284c7 100%)",
-  ocean_of_listening: "linear-gradient(180deg, #0ea5e9 0%, #0369a1 52%, #0f766e 100%)",
-  sentence_castle: "linear-gradient(180deg, #3b0764 0%, #6d28d9 52%, #312e81 100%)",
-  dragons_challenge: "linear-gradient(180deg, #450a0a 0%, #991b1b 52%, #ea580c 100%)",
-  legendary_island: "linear-gradient(180deg, #1e1b4b 0%, #b45309 55%, #f59e0b 100%)",
 };
 
 export function WorldMap({
@@ -47,21 +38,29 @@ export function WorldMap({
 
   const selectedIsland =
     WORDQUEST_ISLANDS.find((isl) => isl.id === selectedIslandId) ?? WORDQUEST_ISLANDS[0]!;
+  const selectedCinema = getCinemaIslandConfig(selectedIsland.id);
 
   return (
     <div className="space-y-6">
       <div
         data-testid="wordquest-world-map"
-        className="wq-perspective relative overflow-hidden rounded-3xl border border-amber-400/35 bg-[radial-gradient(ellipse_at_top,#1e3a8a_0%,#0f172a_55%,#090d16_100%)] p-4 shadow-2xl md:p-6"
+        className="wq-perspective relative overflow-hidden rounded-3xl border border-amber-400/35 bg-slate-950 p-4 shadow-2xl md:p-6"
       >
-        {/* Atmospheric celestial horizon glow */}
+        {/* Cinema 3D Selected Biome Panorama Backdrop */}
+        <img
+          src={selectedCinema.backdropUrl}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          className="wq-cinema-kenburns pointer-events-none absolute inset-0 h-full w-full object-cover opacity-35"
+        />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_18%_22%,rgba(245,158,11,0.18),transparent_42%),radial-gradient(circle_at_82%_18%,rgba(56,189,248,0.22),transparent_44%),radial-gradient(circle_at_55%_82%,rgba(168,85,247,0.16),transparent_46%)]"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/80 via-slate-950/65 to-slate-950/92"
         />
 
         {/* Top Adventure Compass Header */}
-        <div className="relative z-10 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/25 bg-slate-950/75 px-4 py-3 backdrop-blur-md">
+        <div className="relative z-10 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/25 bg-slate-950/85 px-4 py-3 backdrop-blur-md">
           <div className="flex items-center gap-3 text-slate-100">
             <span className="grid h-10 w-10 place-items-center rounded-xl border border-amber-400/40 bg-amber-500/15 text-amber-300">
               <Compass className="h-5 w-5" />
@@ -76,13 +75,25 @@ export function WorldMap({
           <div className="flex items-center gap-3 text-sm font-bold text-amber-300 tabular-nums">
             <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 shadow">
               <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
-              {totalStars} / 27
+              {totalStars} / {WORDQUEST_ISLANDS.reduce((sum, isl) => sum + isl.missions.length * 3, 0)}
             </span>
           </div>
         </div>
 
-        {/* Interactive Spatial Sky Map (Desktop & Landscape Tablet) */}
-        <div className="relative hidden h-[490px] w-full overflow-hidden rounded-2xl border border-white/15 bg-slate-950/50 md:block">
+        {/* Interactive Cinema 3D Sky Map (Desktop & Landscape Tablet) */}
+        <div className="relative hidden h-[540px] w-full overflow-hidden rounded-2xl border border-white/15 bg-slate-950/70 md:block">
+          <img
+            src={CINEMA_CHARACTERS.showcaseBanner}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            className="wq-cinema-kenburns pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(2,6,23,0.18)_0%,rgba(2,6,23,0.72)_100%)]"
+          />
+
           {/* Glowing Golden-Cyan Portal Skyways */}
           <svg
             viewBox="0 0 100 100"
@@ -92,9 +103,9 @@ export function WorldMap({
           >
             <defs>
               <linearGradient id="wq-portal-line" x1="0%" y1="100%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#f59e0b" stopOpacity="0.9" />
-                <stop offset="50%" stopColor="#38bdf8" stopOpacity="0.9" />
-                <stop offset="100%" stopColor="#fde047" stopOpacity="0.95" />
+                <stop offset="0%" stopColor="#f59e0b" stopOpacity="0.95" />
+                <stop offset="50%" stopColor="#38bdf8" stopOpacity="0.95" />
+                <stop offset="100%" stopColor="#fde047" stopOpacity="1" />
               </linearGradient>
             </defs>
             {WORDQUEST_ISLANDS.slice(0, -1).map((from, i) => {
@@ -107,8 +118,8 @@ export function WorldMap({
                   key={`${from.id}-${to.id}`}
                   d={`M ${from.mapPos.x} ${from.mapPos.y} Q ${mx} ${my} ${to.mapPos.x} ${to.mapPos.y}`}
                   fill="none"
-                  stroke={unlocked ? "url(#wq-portal-line)" : "rgba(148,163,184,0.28)"}
-                  strokeWidth={unlocked ? "0.75" : "0.45"}
+                  stroke={unlocked ? "url(#wq-portal-line)" : "rgba(148,163,184,0.34)"}
+                  strokeWidth={unlocked ? "0.8" : "0.45"}
                   strokeDasharray={unlocked ? "2.4 1.1" : "1.5 1.8"}
                   className={unlocked ? "lv-light-stream" : undefined}
                 />
@@ -116,15 +127,12 @@ export function WorldMap({
             })}
           </svg>
 
-          {/* Parallax Sky Clouds */}
-          <div aria-hidden="true" className="pointer-events-none absolute left-10 top-12 h-14 w-40 rounded-full bg-white/10 blur-md" />
-          <div aria-hidden="true" className="pointer-events-none absolute right-14 bottom-16 h-16 w-48 rounded-full bg-sky-300/10 blur-lg" />
-
           {WORDQUEST_ISLANDS.map((island, idx) => {
             const unlocked = isIslandUnlocked(island, totalStars);
             const isSelected = island.id === selectedIslandId;
             const { earned, max } = starsForIsland(island);
             const floatClass = idx % 2 === 0 ? "wq-island-float-a" : "wq-island-float-b";
+            const cinemaCfg = getCinemaIslandConfig(island.id);
 
             return (
               <div
@@ -156,40 +164,45 @@ export function WorldMap({
                     style={{ background: island.glowColor }}
                     className={cn(
                       "wq-portal-pulse absolute -inset-2.5 rounded-full blur-md transition-opacity",
-                      isSelected ? "opacity-100" : "opacity-45 group-hover:opacity-90",
+                      isSelected ? "opacity-100" : "opacity-55 group-hover:opacity-95",
                     )}
                   />
 
-                  {/* Sculpted Floating Rock Island Pedestal */}
+                  {/* Cinema 3D Scene Portal Medallion */}
                   <div className="relative flex flex-col items-center transition-transform group-hover:-translate-y-1">
                     <div
-                      style={{
-                        backgroundImage: BIOME_SKY_BACKDROP[island.id],
-                      }}
                       className={cn(
-                        "relative grid h-20 w-28 place-items-center rounded-[26px] border-2 text-white shadow-[0_14px_0_rgba(15,23,42,0.88),0_22px_28px_rgba(0,0,0,0.6)]",
-                        isSelected ? "border-amber-300 scale-105" : "border-white/35",
-                        !unlocked && "grayscale-[0.65] opacity-80",
+                        "relative h-20 w-32 overflow-hidden rounded-2xl border-2 bg-slate-900 shadow-[0_14px_28px_rgba(0,0,0,0.75)]",
+                        isSelected
+                          ? "scale-105 border-amber-300 ring-2 ring-amber-400/50"
+                          : "border-white/45",
+                        !unlocked && "opacity-80 grayscale-[0.65]",
                       )}
                     >
-                      <span className="text-3xl drop-shadow-[0_4px_8px_rgba(0,0,0,0.6)]">
-                        {island.emblem}
-                      </span>
+                      <img
+                        src={cinemaCfg.backdropUrl}
+                        alt=""
+                        aria-hidden="true"
+                        referrerPolicy="no-referrer"
+                        className={cn(
+                          "h-full w-full object-cover transition-transform duration-700 group-hover:scale-110",
+                          isSelected && "wq-cinema-kenburns",
+                        )}
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="absolute inset-0 bg-gradient-to-t from-slate-950/65 via-transparent to-black/15"
+                      />
                       {!unlocked ? (
-                        <span className="absolute -top-2 -right-2 grid h-7 w-7 place-items-center rounded-full border border-white/25 bg-slate-900 text-amber-300 shadow">
+                        <span className="absolute top-1.5 right-1.5 grid h-7 w-7 place-items-center rounded-full border border-white/25 bg-slate-950/90 text-amber-300 shadow">
                           <Lock className="h-3.5 w-3.5" />
                         </span>
                       ) : earned === max ? (
-                        <span className="absolute -top-2 -right-2 grid h-7 w-7 place-items-center rounded-full border border-amber-200 bg-amber-500 text-slate-950 shadow">
+                        <span className="absolute top-1.5 right-1.5 grid h-7 w-7 place-items-center rounded-full border border-amber-200 bg-amber-500 text-slate-950 shadow">
                           <Trophy className="h-3.5 w-3.5" />
                         </span>
                       ) : null}
                     </div>
-                    {/* Hanging rocky island keel triangle */}
-                    <span
-                      aria-hidden="true"
-                      className="-mt-1 h-4 w-14 [clip-path:polygon(0_0,100%_0,50%_100%)] bg-slate-700/90"
-                    />
                   </div>
 
                   {/* Ornate Nameplate */}
@@ -215,13 +228,14 @@ export function WorldMap({
           })}
         </div>
 
-        {/* 7 Biome Showcase Cards (Mobile + Desktop Quick Selector) */}
-        <div className="relative z-10 mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {/* 10 Cinema 3D Biome Showcase Cards (Mobile + Desktop Quick Selector) */}
+        <div className="relative z-10 mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {WORDQUEST_ISLANDS.map((island) => {
             const unlocked = isIslandUnlocked(island, totalStars);
             const isSelected = island.id === selectedIslandId;
             const { earned, max } = starsForIsland(island);
             const pct = max > 0 ? Math.round((earned / max) * 100) : 0;
+            const cinemaCfg = getCinemaIslandConfig(island.id);
 
             return (
               <button
@@ -229,23 +243,42 @@ export function WorldMap({
                 type="button"
                 onClick={() => onSelectIsland(island)}
                 className={cn(
-                  "press group relative flex min-h-[106px] flex-col justify-between overflow-hidden rounded-2xl border p-3.5 text-start transition-all",
+                  "press group relative flex min-h-[120px] flex-col justify-between overflow-hidden rounded-2xl border p-3.5 text-start transition-all",
                   isSelected
-                    ? "border-amber-400 bg-slate-900/95 shadow-[0_0_24px_rgba(245,158,11,0.28)]"
-                    : "border-white/15 bg-slate-900/75 hover:border-amber-400/55",
+                    ? "border-amber-400 bg-slate-900/95 shadow-[0_0_24px_rgba(245,158,11,0.3)]"
+                    : "border-white/15 bg-slate-900/85 hover:border-amber-400/55",
                 )}
               >
-                <div className="flex items-center gap-3">
+                {/* Card Cinema Scene Backdrop */}
+                <img
+                  src={cinemaCfg.backdropUrl}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  className={cn(
+                    "pointer-events-none absolute inset-0 h-full w-full object-cover opacity-40 transition-transform duration-700 group-hover:scale-105",
+                    !unlocked && "grayscale",
+                  )}
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-r from-slate-950/92 via-slate-950/78 to-slate-950/60"
+                />
+
+                <div className="relative z-10 flex items-center gap-3">
                   <div
-                    style={{
-                      backgroundImage: BIOME_SKY_BACKDROP[island.id],
-                    }}
                     className={cn(
-                      "grid h-14 w-14 shrink-0 place-items-center rounded-2xl border border-white/30 text-2xl shadow-[0_6px_0_rgba(15,23,42,0.85)]",
-                      !unlocked && "grayscale opacity-75",
+                      "h-14 w-16 shrink-0 overflow-hidden rounded-xl border border-white/30 bg-slate-950 shadow-lg",
+                      !unlocked && "opacity-75 grayscale",
                     )}
                   >
-                    {island.emblem}
+                    <img
+                      src={cinemaCfg.backdropUrl}
+                      alt=""
+                      aria-hidden="true"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
                   </div>
 
                   <div className="min-w-0 flex-1 text-slate-100">
@@ -263,8 +296,8 @@ export function WorldMap({
                   </div>
                 </div>
 
-                <div className="mt-3 space-y-1.5">
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div className="relative z-10 mt-3 space-y-1.5">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90">
                     <div
                       style={{ width: `${pct}%` }}
                       className="h-full rounded-full bg-gradient-to-r from-amber-400 to-yellow-300"
@@ -277,7 +310,7 @@ export function WorldMap({
                         ? `${earned}/${max}`
                         : `${t("საჭიროა")} ${island.starsRequired}`}
                     </span>
-                    <span className="text-[11px] text-amber-200/85">
+                    <span className="text-[11px] text-amber-200/90">
                       +{island.rewardCoins} 🪙
                     </span>
                   </div>
