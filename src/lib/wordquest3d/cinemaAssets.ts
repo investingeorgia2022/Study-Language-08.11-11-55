@@ -98,11 +98,11 @@ export const FOX_HERO_ROSTER: readonly FoxHeroMeta[] = [
 ] as const;
 
 export function getFoxHeroMeta(heroId?: string | null): FoxHeroMeta {
-  return FOX_HERO_ROSTER.find((h) => h.id === heroId) ?? FOX_HERO_ROSTER[0]!;
+  return FOX_HERO_ROSTER.find((h) => h.id === heroId) ?? FOX_HERO_ROSTER.find((h) => h.id === "knight")!;
 }
 
 export function loadSelectedFoxHero(): FoxHeroId {
-  if (typeof window === "undefined") return "explorer";
+  if (typeof window === "undefined") return "knight";
   try {
     const raw = window.localStorage.getItem(FOX_HERO_STORAGE_KEY);
     if (FOX_HERO_ROSTER.some((h) => h.id === raw)) {
@@ -111,7 +111,7 @@ export function loadSelectedFoxHero(): FoxHeroId {
   } catch {
     // Ignore storage issues
   }
-  return "explorer";
+  return "knight";
 }
 
 export function saveSelectedFoxHero(heroId: FoxHeroId): void {
