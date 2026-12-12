@@ -320,7 +320,7 @@ describe("WordQuest 3D World & Simulation", () => {
       "samurai",
       "mystic",
     ]);
-    expect(loadSelectedFoxHero()).toBe("explorer");
+    expect(loadSelectedFoxHero()).toBe("knight");
 
     saveSelectedFoxHero("samurai");
     expect(loadSelectedFoxHero()).toBe("samurai");
