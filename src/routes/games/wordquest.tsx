@@ -1,5 +1,5 @@
 // WordQuest — 3D Fantasy Adventure Language Learning Game (12 integrated screens, Single Player + Multiplayer).
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ClientOnly, createFileRoute, Link } from "@tanstack/react-router";
 import { fallback, zodValidator } from "@tanstack/zod-adapter";
 import {
@@ -73,6 +73,15 @@ import {
   type SubmitMissionClientPayload,
   type WordQuestDashboardData,
 } from "@/lib/wordquest-client";
+import {
+  CINEMA_AVATAR_PORTRAITS,
+  CINEMA_CHARACTERS,
+  FOX_HERO_ROSTER,
+  getCinemaIslandConfig,
+  loadSelectedFoxHero,
+  saveSelectedFoxHero,
+  type FoxHeroId,
+} from "@/lib/wordquest3d/cinemaAssets";
 
 export type WordQuestScreen =
   | "home"
@@ -170,6 +179,8 @@ function WordQuestRoutePage() {
 }
 
 const SOUND_STORAGE_KEY = "lv.wordquest.sound";
+const SESSION_SCREEN_KEY = "lv.wordquest.sessionScreen";
+const SESSION_ISLAND_KEY = "lv.wordquest.sessionIsland";
 
 export function WordQuestWorkspace({
   initialScreen = "home",
@@ -201,11 +212,66 @@ export function WordQuestWorkspace({
     setExplanationLang(pair.explanation);
   }, [defaultLearningLang, defaultExplanationLang]);
 
-  const [screen, setScreen] = useState<WordQuestScreen>(
-    initialMatchId || initialInviteCode ? "multiplayer" : initialScreen,
-  );
-  const [selectedIslandId, setSelectedIslandId] = useState<IslandId>("welcome_island");
+  const [screen, setScreenState] = useState<WordQuestScreen>(() => {
+    if (initialMatchId || initialInviteCode) return "multiplayer";
+    if (initialScreen !== "home") return initialScreen;
+    if (typeof window !== "undefined") {
+      try {
+        const saved = window.sessionStorage.getItem(SESSION_SCREEN_KEY) as WordQuestScreen | null;
+        if (saved && VALID_SCREENS.has(saved) && saved !== "playing") {
+          return saved;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    return initialScreen;
+  });
+  const setScreen = useCallback((next: WordQuestScreen) => {
+    setScreenState(next);
+    if (typeof window !== "undefined") {
+      try {
+        if (next === "playing" || next === "results") {
+          window.sessionStorage.removeItem(SESSION_SCREEN_KEY);
+        } else {
+          window.sessionStorage.setItem(SESSION_SCREEN_KEY, next);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, []);
+
+  const [selectedIslandId, setSelectedIslandIdState] = useState<IslandId>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = window.sessionStorage.getItem(SESSION_ISLAND_KEY) as IslandId | null;
+        if (saved && WORDQUEST_ISLANDS.some((isl) => isl.id === saved)) {
+          return saved;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    return "welcome_island";
+  });
+  const setSelectedIslandId = useCallback((next: IslandId) => {
+    setSelectedIslandIdState(next);
+    if (typeof window !== "undefined") {
+      try {
+        window.sessionStorage.setItem(SESSION_ISLAND_KEY, next);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, []);
+
   const [selectedMissionId, setSelectedMissionId] = useState<string>("welcome_hunt");
+  const [selectedHeroId, setSelectedHeroId] = useState<FoxHeroId>(loadSelectedFoxHero);
+  const handleSelectHeroId = useCallback((nextId: FoxHeroId) => {
+    setSelectedHeroId(nextId);
+    saveSelectedFoxHero(nextId);
+  }, []);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
     if (typeof window === "undefined") return true;
     try {
@@ -229,6 +295,9 @@ export function WordQuestWorkspace({
   const [loadingDash, setLoadingDash] = useState(true);
   const [lastCompletion, setLastCompletion] = useState<MissionCompletionResponse | null>(null);
   const [authUserId, setAuthUserId] = useState<string | null>(null);
+  const hasHydratedIslandRef = useRef<boolean>(
+    typeof window !== "undefined" && Boolean(window.sessionStorage.getItem(SESSION_ISLAND_KEY)),
+  );
 
   // Profile edit controls
   const [editName, setEditName] = useState("");
@@ -247,13 +316,14 @@ export function WordQuestWorkspace({
       setDashboard(dash);
       setEditName(dash.profile.displayName);
       setEditBadge(dash.profile.avatarBadge);
-      if (dash.profile.selectedIsland) {
+      if (dash.profile.selectedIsland && !hasHydratedIslandRef.current) {
+        hasHydratedIslandRef.current = true;
         setSelectedIslandId(dash.profile.selectedIsland);
       }
     } finally {
       setLoadingDash(false);
     }
-  }, [courseLang]);
+  }, [courseLang, setSelectedIslandId]);
 
   useEffect(() => {
     void loadDashboard();
@@ -362,99 +432,132 @@ export function WordQuestWorkspace({
   const isAuth = Boolean(authUserId);
 
   return (
-    <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 lg:px-8">
-      {/* Top Adventure Header + Clear Back to LinguaVision Home */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-border bg-card/85 px-4 py-3.5 shadow-lg backdrop-blur-xl">
-        <div className="flex flex-wrap items-center gap-3">
-          <Button asChild variant="outline" size="sm" className="min-h-10 gap-1.5 rounded-xl">
-            <Link to="/">
-              <ArrowLeft className="h-4 w-4" />
-              <span>{t("LinguaVision მთავარი")}</span>
-            </Link>
-          </Button>
+    <main className="mx-auto max-w-6xl space-y-3 px-3 py-3 sm:space-y-5 sm:px-4 sm:py-5 lg:px-8">
+      {/* Compact Symmetrical WordQuest Header */}
+      <div className="rounded-2xl border border-border bg-card/90 px-3 py-2.5 shadow-md backdrop-blur-xl sm:px-4 sm:py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              className="h-8 shrink-0 gap-2 rounded-full pl-1 pr-3 text-[11px] font-semibold sm:h-9 sm:pl-1.5 sm:pr-3.5 sm:text-xs"
+            >
+              <Link to="/" className="whitespace-nowrap">
+                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-gold text-primary-foreground shadow-sm">
+                  <ArrowLeft className="h-3.5 w-3.5 stroke-[2.5]" />
+                </span>
+                <span>{t("LinguaVision მთავარი")}</span>
+              </Link>
+            </Button>
 
-          <button
-            type="button"
-            onClick={() => setScreen("home")}
-            className="flex items-center gap-2 text-start"
-          >
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-gold text-primary-foreground shadow-glow">
-              <Gamepad2 className="h-5 w-5" />
-            </span>
-            <div>
-              <span className="block font-display text-lg font-extrabold leading-none">
+            <button
+              type="button"
+              onClick={() => setScreen("home")}
+              className="flex min-w-0 items-center gap-2 text-start"
+            >
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-gold text-primary-foreground shadow-sm sm:h-8 sm:w-8">
+                <Gamepad2 className="h-4 w-4" />
+              </span>
+              <span className="truncate font-display text-base font-extrabold leading-none sm:text-lg">
                 WordQuest
               </span>
-              <span className="text-[11px] text-muted-foreground">
-                {t("3D სათავგადასავლო ენის სამყარო")}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-3">
+            {/* Compact Desktop Inline Stats */}
+            <div className="hidden items-center gap-3 text-xs font-semibold tabular-nums md:flex">
+              <span className="inline-flex items-center gap-1 text-amber-400">
+                <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                {player?.stars ?? 0}
+              </span>
+              <span className="text-border/70" aria-hidden="true">/</span>
+              <span className="inline-flex items-center gap-1 text-yellow-400">
+                <Coins className="h-3.5 w-3.5" />
+                {player?.coins ?? 0}
+              </span>
+              <span className="text-border/70" aria-hidden="true">/</span>
+              <span className="inline-flex items-center gap-1 text-orange-400">
+                <Flame className="h-3.5 w-3.5" />
+                {player?.streak ?? 0}
+              </span>
+              <span className="text-border/70" aria-hidden="true">·</span>
+              <span className="text-primary">
+                Lv.{level} · {player?.xp ?? 0} XP
               </span>
             </div>
-          </button>
+
+            <button
+              type="button"
+              data-testid="wordquest-sound-toggle"
+              onClick={toggleSound}
+              aria-label={t("ხმოვანი ეფექტები")}
+              aria-pressed={soundEnabled}
+              title={soundEnabled ? t("ხმის გამორთვა") : t("ხმის ჩართვა")}
+              className={cn(
+                "press inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors sm:h-9 sm:w-9",
+                soundEnabled
+                  ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                  : "border-border bg-secondary/60 text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            </button>
+          </div>
         </div>
 
-        {/* Live Stats HUD */}
-        <div className="flex flex-wrap items-center gap-2 text-xs font-bold tabular-nums">
-          <span className="inline-flex items-center gap-1 rounded-xl border border-amber-400/30 bg-amber-500/15 px-2.5 py-1.5 text-amber-300">
-            <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+        {/* Compact Symmetrical Mobile Stats Strip */}
+        <div className="mt-2 grid grid-cols-4 items-center divide-x divide-border/60 border-t border-border/60 pt-2 text-center text-[11px] font-bold tabular-nums md:hidden">
+          <span className="inline-flex items-center justify-center gap-1 text-amber-400">
+            <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
             {player?.stars ?? 0}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-xl border border-yellow-500/30 bg-yellow-500/15 px-2.5 py-1.5 text-yellow-300">
-            <Coins className="h-3.5 w-3.5" />
+          <span className="inline-flex items-center justify-center gap-1 text-yellow-400">
+            <Coins className="h-3 w-3" />
             {player?.coins ?? 0}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-xl border border-orange-500/30 bg-orange-500/15 px-2.5 py-1.5 text-orange-300">
-            <Flame className="h-3.5 w-3.5" />
+          <span className="inline-flex items-center justify-center gap-1 text-orange-400">
+            <Flame className="h-3 w-3" />
             {player?.streak ?? 0}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-xl border border-primary/35 bg-primary/15 px-2.5 py-1.5 text-primary">
-            Lv.{level} · {player?.xp ?? 0} XP
+          <span className="truncate px-1 text-primary">
+            Lv.{level} · {player?.xp ?? 0}
           </span>
-          <button
-            type="button"
-            data-testid="wordquest-sound-toggle"
-            onClick={toggleSound}
-            aria-label={t("ხმოვანი ეფექტები")}
-            aria-pressed={soundEnabled}
-            title={soundEnabled ? t("ხმის გამორთვა") : t("ხმის ჩართვა")}
-            className={cn(
-              "press inline-flex min-h-9 min-w-9 items-center justify-center rounded-xl border px-2 py-1.5 transition-colors",
-              soundEnabled
-                ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
-                : "border-border bg-secondary/60 text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-          </button>
         </div>
       </div>
 
-      {/* Sub-navigation bar for primary hubs (hidden during active quiz play) */}
+      {/* Symmetrical Segmented Navigation Grid (2 + 2 + 3 on mobile, 7 equal columns on md+) */}
       {screen !== "playing" ? (
-        <nav aria-label={t("თამაშის სექციები")} className="flex flex-wrap gap-2">
+        <nav
+          aria-label={t("თამაშის სექციები")}
+          className="grid grid-cols-6 gap-1.5 rounded-2xl border border-border/80 bg-card/75 p-1.5 backdrop-blur-sm md:grid-cols-7"
+        >
           {(
             [
-              { id: "home", label: "მთავარი", icon: Gamepad2 },
-              { id: "explore", label: "3D თავგადასავალი", icon: Compass },
-              { id: "map", label: "სამყაროს რუკა", icon: MapIcon },
-              { id: "multiplayer", label: "Multiplayer", icon: Users },
-              { id: "profile", label: "პროფილი", icon: User },
-              { id: "achievements", label: "მიღწევები", icon: Award },
-              { id: "leaderboard", label: "ლიდერბორდი", icon: Trophy },
+              { id: "home", label: "მთავარი", icon: Gamepad2, span: "col-span-3 md:col-span-1" },
+              { id: "explore", label: "3D თავგადასავალი", icon: Compass, span: "col-span-3 md:col-span-1" },
+              { id: "map", label: "სამყაროს რუკა", icon: MapIcon, span: "col-span-3 md:col-span-1" },
+              { id: "multiplayer", label: "Multiplayer", icon: Users, span: "col-span-3 md:col-span-1" },
+              { id: "profile", label: "პროფილი", icon: User, span: "col-span-2 md:col-span-1" },
+              { id: "achievements", label: "მიღწევები", icon: Award, span: "col-span-2 md:col-span-1" },
+              { id: "leaderboard", label: "ლიდერბორდი", icon: Trophy, span: "col-span-2 md:col-span-1" },
             ] as const
-          ).map(({ id, label, icon: Icon }) => (
+          ).map(({ id, label, icon: Icon, span }) => (
             <button
               key={id}
               type="button"
               onClick={() => setScreen(id)}
               className={cn(
-                "press inline-flex min-h-11 items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition-all sm:text-sm",
+                "press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 text-[11px] font-bold transition-all sm:px-2.5 sm:text-xs",
+                span,
                 screen === id
-                  ? "border-transparent bg-gold text-primary-foreground shadow-glow"
-                  : "border-border bg-card/75 text-muted-foreground hover:border-primary/40 hover:text-foreground",
+                  ? "bg-gold text-primary-foreground shadow-sm"
+                  : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
               )}
             >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span>{t(label)}</span>
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{t(label)}</span>
             </button>
           ))}
         </nav>
@@ -463,26 +566,39 @@ export function WordQuestWorkspace({
       {/* SCREEN 1: GAME HOME */}
       {screen === "home" ? (
         <div data-testid="wordquest-screen-home" className="space-y-6">
-          <section className="relative overflow-hidden rounded-3xl border border-amber-400/25 bg-[radial-gradient(ellipse_at_top_right,#1e293b_0%,#0f172a_65%,#090d16_100%)] p-6 text-slate-100 shadow-2xl md:p-8">
-            <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-[1.2fr_0.8fr]">
+          <section className="relative overflow-hidden rounded-3xl border border-amber-400/35 bg-slate-950 p-6 text-slate-100 shadow-2xl md:p-8">
+            {/* Cinema 3D Animated Panorama Backdrop */}
+            <img
+              src={CINEMA_CHARACTERS.showcaseBanner}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="wq-cinema-kenburns pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-r from-slate-950/95 via-slate-950/82 to-slate-950/65"
+            />
+
+            <div className="relative z-10 grid grid-cols-1 items-center gap-6 lg:grid-cols-[1.2fr_0.8fr]">
               <div className="space-y-4">
-                <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/35 bg-amber-500/15 px-3 py-1 text-xs font-bold text-amber-300">
+                <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/35 bg-amber-500/20 px-3 py-1 text-xs font-bold text-amber-300">
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>WordQuest · 3D Fantasy Adventure</span>
+                  <span>WordQuest · Cinema 3D Adventure</span>
                 </div>
 
                 <h1 className="font-display text-3xl font-extrabold tracking-tight md:text-5xl">
                   {t("ისწავლე ენები")} <span className="text-gold">{t("თავგადასავლით")}</span>
                 </h1>
 
-                <p className="max-w-xl text-sm leading-relaxed text-slate-300 md:text-base">
-                  {t("იმოგზაურე 7 მცურავ კუნძულზე მელა ლექსისთან ერთად, გაიარე 6 სახის მინი-თამაში, დაამარცხე ბოსები და შეეჯიბრე მეგობრებს რეალურ დროში.")}
+                <p className="max-w-xl text-sm leading-relaxed text-slate-200 md:text-base">
+                  {t("იმოგზაურე 10 მცურავ კუნძულზე მელა ლექსისთან ერთად, გაიარე 6 სახის მინი-თამაში, დაამარცხე ბოსები და შეეჯიბრე მეგობრებს რეალურ დროში.")}
                 </p>
 
                 {/* Separate Learning Language & Explanation Language Pickers (Preserves Interface Lang) */}
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   <div className="space-y-1">
-                    <span className="block text-[11px] font-semibold text-slate-400">
+                    <span className="block text-[11px] font-semibold text-slate-300">
                       {t("სასწავლო ენა")}
                     </span>
                     <Dropdown
@@ -502,7 +618,7 @@ export function WordQuestWorkspace({
                   </div>
 
                   <div className="space-y-1">
-                    <span className="block text-[11px] font-semibold text-slate-400">
+                    <span className="block text-[11px] font-semibold text-slate-300">
                       {t("განმარტების ენა")}
                     </span>
                     <Dropdown
@@ -538,7 +654,7 @@ export function WordQuestWorkspace({
                     size="lg"
                     variant="outline"
                     onClick={() => setScreen("map")}
-                    className="min-h-12 gap-2 rounded-2xl border-amber-400/45 bg-slate-900/70 px-6 text-base font-bold text-amber-200 hover:bg-slate-800"
+                    className="min-h-12 gap-2 rounded-2xl border-amber-400/50 bg-slate-950/80 px-6 text-base font-bold text-amber-200 hover:bg-slate-900"
                   >
                     <MapIcon className="h-5 w-5" />
                     <span>{t("თავგადასავლის რუკა")}</span>
@@ -549,7 +665,7 @@ export function WordQuestWorkspace({
                     size="lg"
                     variant="outline"
                     onClick={() => setScreen("multiplayer")}
-                    className="min-h-12 gap-2 rounded-2xl border-amber-400/45 bg-slate-900/70 px-6 text-base font-bold text-amber-200 hover:bg-slate-800"
+                    className="min-h-12 gap-2 rounded-2xl border-amber-400/50 bg-slate-950/80 px-6 text-base font-bold text-amber-200 hover:bg-slate-900"
                   >
                     <Users className="h-5 w-5" />
                     <span>{t("მეგობრებთან შეჯიბრი")}</span>
@@ -557,14 +673,14 @@ export function WordQuestWorkspace({
                 </div>
               </div>
 
-              <div className="flex flex-col items-center justify-center rounded-3xl border border-white/10 bg-slate-950/50 p-5">
+              <div className="flex flex-col items-center justify-center rounded-3xl border border-amber-300/25 bg-slate-950/75 p-5 shadow-xl backdrop-blur-md">
                 <LexiFox
                   mood="victory"
                   size="lg"
                   speech={t("გამარჯობა! მე ლექსი ვარ — ავფრინდეთ პირველ მცურავ კუნძულზე!")}
                 />
                 <div className="mt-4 w-full space-y-1.5">
-                  <div className="flex justify-between text-xs font-semibold text-slate-300 tabular-nums">
+                  <div className="flex justify-between text-xs font-semibold text-slate-200 tabular-nums">
                     <span>
                       {t("დონე")} {level}
                     </span>
@@ -574,7 +690,100 @@ export function WordQuestWorkspace({
                     <div style={{ width: `${levelProgressPct}%` }} className="h-full rounded-full bg-gold" />
                   </div>
                 </div>
+
+                {/* 5 Playable 3D Fox Hero Selector */}
+                <div className="mt-4 w-full border-t border-white/10 pt-3">
+                  <div className="mb-2 flex items-center justify-between text-[11px] font-bold text-amber-200">
+                    <span>{t("აირჩიე 3D მელა გმირი")}</span>
+                    <span className="text-slate-300">
+                      {t(FOX_HERO_ROSTER.find((h) => h.id === selectedHeroId)?.nameKey ?? "მკვლევარი ლექსი")}
+                    </span>
+                  </div>
+                  <div data-testid="wordquest-home-hero-picker" className="grid grid-cols-5 gap-1.5">
+                    {FOX_HERO_ROSTER.map((hero) => {
+                      const active = hero.id === selectedHeroId;
+                      return (
+                        <button
+                          key={hero.id}
+                          type="button"
+                          onClick={() => handleSelectHeroId(hero.id)}
+                          title={t(hero.nameKey)}
+                          aria-label={t(hero.nameKey)}
+                          aria-pressed={active}
+                          className={cn(
+                            "press group overflow-hidden rounded-xl border-2 transition-all",
+                            active
+                              ? "border-amber-400 ring-2 ring-amber-400/40 scale-105"
+                              : "border-white/15 opacity-80 hover:opacity-100 hover:border-amber-300/60",
+                          )}
+                        >
+                          <img
+                            src={hero.portraitUrl}
+                            alt={t(hero.nameKey)}
+                            referrerPolicy="no-referrer"
+                            className="aspect-square w-full object-cover object-top"
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
+            </div>
+          </section>
+
+          {/* 10 Cinema 3D Worlds Quick-Launch Gallery */}
+          <section className="rounded-3xl luxury-card space-y-3 p-5 md:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-xl font-bold">{t("Cinema 3D სამყაროები")}</h2>
+              <span className="text-xs font-medium text-muted-foreground">
+                {t("აირჩიე სცენა და შედი პირდაპირ 3D თავგადასავალში")}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              {WORDQUEST_ISLANDS.map((isl) => {
+                const unlocked = isIslandUnlocked(isl, totalStars);
+                const cinema = getCinemaIslandConfig(isl.id);
+                return (
+                  <button
+                    key={isl.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedIslandId(isl.id);
+                      setSelectedMissionId(isl.missions[0]!.id);
+                      setScreen(unlocked ? "explore" : "island");
+                    }}
+                    className={cn(
+                      "press group relative h-28 overflow-hidden rounded-2xl border text-start transition-all",
+                      selectedIslandId === isl.id
+                        ? "border-amber-400 ring-2 ring-amber-400/35"
+                        : "border-border hover:border-amber-400/50",
+                    )}
+                  >
+                    <img
+                      src={cinema.backdropUrl}
+                      alt={t(isl.nameKey)}
+                      referrerPolicy="no-referrer"
+                      className={cn(
+                        "h-full w-full object-cover transition-transform duration-700 group-hover:scale-110",
+                        !unlocked && "opacity-75 grayscale",
+                      )}
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/35 to-transparent"
+                    />
+                    {!unlocked ? (
+                      <span className="absolute top-2 right-2 grid h-6 w-6 place-items-center rounded-full bg-slate-950/85 text-amber-300">
+                        <Lock className="h-3 w-3" />
+                      </span>
+                    ) : null}
+                    <div className="absolute inset-x-2 bottom-2 text-[11px] leading-tight font-bold text-slate-100">
+                      {t(isl.nameKey)}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </section>
 
@@ -648,7 +857,10 @@ export function WordQuestWorkspace({
           playerXp={player?.xp ?? 0}
           soundEnabled={soundEnabled}
           onToggleSound={toggleSound}
+          heroId={selectedHeroId}
+          onSelectHeroId={handleSelectHeroId}
           onSelectIslandId={(nextId) => {
+            hasHydratedIslandRef.current = true;
             setSelectedIslandId(nextId);
             const isl = getIsland(nextId);
             setSelectedMissionId(isl.missions[0]!.id);
@@ -689,36 +901,43 @@ export function WordQuestWorkspace({
             ) : null}
           </div>
 
-          <div
-            style={{
-              backgroundImage: `linear-gradient(135deg, ${selectedIsland.accentFrom}25, ${selectedIsland.accentTo}18)`,
-            }}
-            className="rounded-3xl border border-amber-400/25 bg-card p-6 shadow-xl"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="relative overflow-hidden rounded-3xl border border-amber-400/35 bg-slate-950 p-6 text-slate-100 shadow-2xl">
+            <img
+              src={getCinemaIslandConfig(selectedIsland.id).backdropUrl}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="wq-cinema-kenburns pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-r from-slate-950/92 via-slate-950/78 to-slate-950/55"
+            />
+
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-4">
-                <div
-                  style={{
-                    backgroundImage: `linear-gradient(135deg, ${selectedIsland.accentFrom}, ${selectedIsland.accentTo})`,
-                  }}
-                  className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl text-3xl shadow-lg"
-                >
-                  {selectedIsland.emblem}
+                <div className="h-18 w-24 shrink-0 overflow-hidden rounded-2xl border-2 border-amber-300/60 bg-slate-900 shadow-xl">
+                  <img
+                    src={getCinemaIslandConfig(selectedIsland.id).backdropUrl}
+                    alt={t(selectedIsland.nameKey)}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
                 </div>
                 <div>
-                  <span className="text-xs font-bold uppercase tracking-wider text-primary">
+                  <span className="text-xs font-bold uppercase tracking-wider text-amber-300">
                     {t(selectedIsland.difficultyLabelKey)}
                   </span>
                   <h2 className="font-display text-2xl font-extrabold md:text-3xl">
                     {t(selectedIsland.nameKey)}
                   </h2>
-                  <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+                  <p className="mt-1 max-w-2xl text-sm text-slate-200">
                     {t(selectedIsland.loreKey)}
                   </p>
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-amber-400/35 bg-amber-500/15 px-4 py-2.5 text-sm font-bold text-amber-300 tabular-nums">
+              <div className="rounded-2xl border border-amber-400/40 bg-slate-950/80 px-4 py-2.5 text-sm font-bold text-amber-300 tabular-nums backdrop-blur-md">
                 {isIslandUnlocked(selectedIsland, totalStars) ? (
                   <span>🎁 +{selectedIsland.rewardCoins} 🪙</span>
                 ) : (
@@ -912,72 +1131,50 @@ export function WordQuestWorkspace({
             {lastCompletion.reward.accuracyPct}% {t("სიზუსტე")}
           </h2>
 
-          {/* Animated 3D Fantasy Treasure Chest Reward Summary */}
-          <div className="mt-5 rounded-2xl border border-amber-400/35 bg-gradient-to-b from-amber-500/15 via-amber-500/10 to-slate-900/60 p-4 shadow-[0_14px_34px_-18px_rgba(245,158,11,0.5)]">
-            <div className="mb-3 flex flex-col items-center justify-center gap-2 text-base font-bold text-amber-300">
-              <div className="animate-pop relative flex items-center justify-center" aria-hidden="true">
-                <span className="absolute h-16 w-24 rounded-full bg-amber-400/25 blur-xl" />
-                <svg viewBox="0 0 120 96" className="relative h-20 w-24 drop-shadow-[0_8px_16px_rgba(245,158,11,0.45)]">
-                  <defs>
-                    <linearGradient id="wqChestWood" x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0%" stopColor="#991b1b" />
-                      <stop offset="100%" stopColor="#450a0a" />
-                    </linearGradient>
-                    <linearGradient id="wqChestGold" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#fde68a" />
-                      <stop offset="55%" stopColor="#f59e0b" />
-                      <stop offset="100%" stopColor="#b45309" />
-                    </linearGradient>
-                    <linearGradient id="wqChestLid" x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0%" stopColor="#1e3a8a" />
-                      <stop offset="100%" stopColor="#0f172a" />
-                    </linearGradient>
-                  </defs>
-                  {/* Gold coins & glowing crystal gems */}
-                  <ellipse cx="60" cy="84" rx="44" ry="7" fill="rgba(15,23,42,0.55)" />
-                  <circle cx="24" cy="79" r="5" fill="#fbbf24" stroke="#92400e" strokeWidth="1.2" />
-                  <circle cx="96" cy="79" r="5" fill="#fbbf24" stroke="#92400e" strokeWidth="1.2" />
-                  <polygon points="15,78 20,70 25,78 20,83" fill="#38bdf8" />
-                  <polygon points="100,77 105,69 110,77 105,82" fill="#f43f5e" />
-                  {/* Open lid behind glow */}
-                  <path d="M24 38 C24 16, 96 16, 96 38 L92 46 L28 46 Z" fill="url(#wqChestLid)" stroke="url(#wqChestGold)" strokeWidth="3.5" />
-                  <circle cx="60" cy="28" r="6" fill="#38bdf8" stroke="url(#wqChestGold)" strokeWidth="2.5" />
-                  {/* Treasure glow spilling out */}
-                  <ellipse cx="60" cy="46" rx="30" ry="7" fill="#fde047" opacity="0.85" />
-                  <circle cx="46" cy="43" r="4.5" fill="#fbbf24" />
-                  <circle cx="56" cy="41" r="5" fill="#fde047" />
-                  <circle cx="66" cy="42" r="4.5" fill="#fbbf24" />
-                  <polygon points="72,44 76,36 81,44 76,48" fill="#34d399" />
-                  {/* Chest base */}
-                  <rect x="26" y="45" width="68" height="34" rx="6" fill="url(#wqChestWood)" stroke="url(#wqChestGold)" strokeWidth="3.5" />
-                  <rect x="26" y="54" width="68" height="4" fill="url(#wqChestGold)" opacity="0.7" />
-                  {/* Glowing star emblem lock */}
-                  <rect x="52" y="48" width="16" height="18" rx="4" fill="url(#wqChestGold)" />
-                  <polygon points="60,51 62,56 67,56 63,59 64,64 60,61 56,64 57,59 53,56 58,56" fill="#fef08a" />
-                </svg>
+          {/* Cinema 3D Fantasy Treasure Reward Summary */}
+          <div className="relative mt-5 overflow-hidden rounded-2xl border border-amber-400/40 bg-slate-950 p-4 text-slate-100 shadow-[0_14px_34px_-18px_rgba(245,158,11,0.5)]">
+            <img
+              src={getCinemaIslandConfig(selectedIsland.id).backdropUrl}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="wq-cinema-kenburns pointer-events-none absolute inset-0 h-full w-full object-cover opacity-35"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/80 via-slate-950/70 to-slate-950/90"
+            />
+            <div className="relative z-10 mb-3 flex flex-col items-center justify-center gap-2 text-base font-bold text-amber-300">
+              <div className="animate-pop relative h-20 w-20 overflow-hidden rounded-full border-2 border-amber-300 shadow-[0_0_24px_rgba(251,191,36,0.45)]">
+                <img
+                  src={CINEMA_CHARACTERS.lexiHeroCutout}
+                  alt="Lexi Treasure"
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full bg-gradient-to-b from-amber-100 to-amber-300 object-cover object-[50%_18%]"
+                />
               </div>
               <span>{t("საგანძურის სკივრი გაიხსნა!")}</span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 text-xs font-semibold tabular-nums sm:grid-cols-4">
-              <div className="rounded-xl bg-card/70 p-2.5">
-                <span className="block text-muted-foreground">{t("საბაზისო XP")}</span>
-                <span className="text-sm font-bold text-primary">+{lastCompletion.reward.baseXp}</span>
+            <div className="relative z-10 grid grid-cols-2 gap-2 text-xs font-semibold tabular-nums sm:grid-cols-4">
+              <div className="rounded-xl bg-slate-900/80 p-2.5">
+                <span className="block text-slate-300">{t("საბაზისო XP")}</span>
+                <span className="text-sm font-bold text-amber-300">+{lastCompletion.reward.baseXp}</span>
               </div>
-              <div className="rounded-xl bg-card/70 p-2.5">
-                <span className="block text-muted-foreground">{t("სისწრაფე + კომბო")}</span>
+              <div className="rounded-xl bg-slate-900/80 p-2.5">
+                <span className="block text-slate-300">{t("სისწრაფე + კომბო")}</span>
                 <span className="text-sm font-bold text-emerald-400">
                   +{lastCompletion.reward.speedBonusXp + lastCompletion.reward.comboBonusXp}
                 </span>
               </div>
-              <div className="rounded-xl bg-card/70 p-2.5">
-                <span className="block text-muted-foreground">{t("ჯამური XP")}</span>
-                <span className="text-sm font-bold text-foreground">
+              <div className="rounded-xl bg-slate-900/80 p-2.5">
+                <span className="block text-slate-300">{t("ჯამური XP")}</span>
+                <span className="text-sm font-bold text-white">
                   +{lastCompletion.reward.totalXp + lastCompletion.reward.dailyBonusXp}
                 </span>
               </div>
-              <div className="rounded-xl bg-card/70 p-2.5">
-                <span className="block text-muted-foreground">{t("მონეტები")}</span>
+              <div className="rounded-xl bg-slate-900/80 p-2.5">
+                <span className="block text-slate-300">{t("მონეტები")}</span>
                 <span className="text-sm font-bold text-amber-400">
                   +{lastCompletion.reward.coinsEarned + lastCompletion.reward.dailyBonusCoins} 🪙
                 </span>
@@ -1022,9 +1219,14 @@ export function WordQuestWorkspace({
         <div data-testid="wordquest-screen-profile" className="mx-auto max-w-3xl space-y-5">
           <div className="rounded-3xl luxury-card space-y-5 p-6">
             <div className="flex flex-wrap items-center gap-4">
-              <span className="grid h-16 w-16 place-items-center rounded-2xl bg-gold text-3xl shadow-glow">
-                {AVATAR_OPTIONS.find((a) => a.id === editBadge)?.emoji ?? "🦊"}
-              </span>
+              <div className="h-16 w-16 overflow-hidden rounded-2xl border-2 border-amber-300/70 bg-slate-900 shadow-glow">
+                <img
+                  src={CINEMA_AVATAR_PORTRAITS[editBadge] ?? CINEMA_CHARACTERS.lexiExplorer}
+                  alt={player?.displayName ?? t("მოგზაური")}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover object-top"
+                />
+              </div>
               <div>
                 <h2 className="font-display text-2xl font-bold">{player?.displayName ?? t("მოგზაური")}</h2>
                 <p className="text-xs text-muted-foreground">
@@ -1085,13 +1287,19 @@ export function WordQuestWorkspace({
                       type="button"
                       onClick={() => setEditBadge(av.id)}
                       className={cn(
-                        "press flex min-h-12 items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold",
+                        "press flex min-h-12 items-center gap-2.5 rounded-xl border px-3 py-2 text-xs font-bold",
                         editBadge === av.id
                           ? "border-primary bg-primary/15 text-foreground"
                           : "border-border bg-secondary/45 text-muted-foreground",
                       )}
                     >
-                      <span className="text-lg">{av.emoji}</span>
+                      <img
+                        src={CINEMA_AVATAR_PORTRAITS[av.id] ?? CINEMA_CHARACTERS.lexiExplorer}
+                        alt=""
+                        aria-hidden="true"
+                        referrerPolicy="no-referrer"
+                        className="h-8 w-8 shrink-0 rounded-lg object-cover object-top"
+                      />
                       <span className="truncate">{t(av.labelKey)}</span>
                     </button>
                   ))}
@@ -1192,9 +1400,13 @@ export function WordQuestWorkspace({
                   <span className="grid h-8 w-8 place-items-center rounded-xl bg-card text-sm font-black tabular-nums">
                     #{row.rank}
                   </span>
-                  <span className="text-xl">
-                    {AVATAR_OPTIONS.find((a) => a.id === row.avatarBadge)?.emoji ?? "🦊"}
-                  </span>
+                  <img
+                    src={CINEMA_AVATAR_PORTRAITS[row.avatarBadge] ?? CINEMA_CHARACTERS.lexiExplorer}
+                    alt=""
+                    aria-hidden="true"
+                    referrerPolicy="no-referrer"
+                    className="h-10 w-10 shrink-0 rounded-xl border border-amber-400/35 object-cover object-top"
+                  />
                   <div>
                     <div className="font-bold">
                       {row.displayName}{" "}

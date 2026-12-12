@@ -412,6 +412,11 @@
   0%, 100% { transform: rotate(-6deg); }
   50% { transform: rotate(8deg); }
 }
+@keyframes wq-cinema-kenburns {
+  0% { transform: scale(1) translate3d(0, 0, 0); }
+  50% { transform: scale(1.07) translate3d(-1.4%, -1%, 0); }
+  100% { transform: scale(1) translate3d(0, 0, 0); }
+}
 
 .wq-island-float-a { animation: wq-float-island-a 5.4s ease-in-out infinite; }
 .wq-island-float-b { animation: wq-float-island-b 6.1s ease-in-out infinite; }
@@ -422,6 +427,10 @@
 .wq-lexi-victory { animation: wq-lexi-victory 1.4s ease-in-out infinite; }
 .wq-lexi-celebration { animation: wq-lexi-celebrate 1.2s ease-in-out infinite; }
 .wq-tail-wag { transform-origin: 78px 94px; animation: wq-tail-wag 1.6s ease-in-out infinite; }
+.wq-cinema-kenburns {
+  will-change: transform;
+  animation: wq-cinema-kenburns 16s ease-in-out infinite;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .wq-island-float-a,
@@ -432,7 +441,8 @@
   .wq-lexi-thinking,
   .wq-lexi-victory,
   .wq-lexi-celebration,
-  .wq-tail-wag {
+  .wq-tail-wag,
+  .wq-cinema-kenburns {
     animation: none !important;
   }
 }
